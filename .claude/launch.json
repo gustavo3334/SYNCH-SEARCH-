@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "synch-search",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
+      "port": 5173
+    },
+    {
+      "name": "synch-search-ui",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "SYNCH_NO_WA=1 npm run dev"
+      ],
+      "port": 5173
+    }
+  ]
+}

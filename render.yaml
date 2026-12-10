@@ -1,0 +1,20 @@
+# Render Blueprint: cria o serviço web com disco persistente para os dados.
+# No Render: New → Blueprint → escolha o repositório. Depois, só ajustar o plano e o tamanho do disco.
+services:
+  - type: web
+    name: prospeccao
+    runtime: node
+    plan: starter            # o plano grátis não tem disco: os dados e o WhatsApp se perdem a cada reinício
+    region: oregon
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SYNCH_DATA      # banco de dados, logins, sessões do WhatsApp e cópias de segurança
+        value: /var/data
+    disk:
+      name: dados
+      mountPath: /var/data
+      sizeGB: 5               # 1 GB basta sem a base CNPJ; com a base de um estado, 5 GB; Brasil inteiro, 15 GB
