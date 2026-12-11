@@ -290,6 +290,9 @@ export function startSearch({ city, neighborhood, niches, radiusKm, createdBy, s
       const pf = phoneFilter();
       const keep = merged.filter((c) => { const k = classifyPhone(c.phone); return pf === 'todos' || (pf === 'celular' ? k.kind === 'mobile' : k.kind !== 'none' && !/^0(800|300|500)/.test(String(k.digits || '').replace(/^55/, ''))); });
       const skippedNoPhone = merged.length - keep.length;
+      if (scope === 'cidade' && !apiKey && !hasRfb && keep.length < 10) {
+        state.notes.push(`Esta busca usou só o OpenStreetMap${merged.length ? ` (${merged.length} empresa${merged.length > 1 ? 's' : ''} no mapa, ${keep.length} com telefone)` : ', que não tem empresas desse segmento cadastradas nessa região'}. No Brasil ele tem poucas empresas e quase nenhuma com telefone. Para ver as empresas da região com telefone, ligue o Google Places (variável GOOGLE_PLACES_KEY no servidor) ou importe a base de CNPJ.`);
+      }
       const ids = tx(() => keep.map((c) => saveCandidate(c, id)));
       db.prepare('UPDATE searches SET found=? WHERE id=?').run(ids.length, id);
       emit('progress', { total: ids.length, found: ids.length });

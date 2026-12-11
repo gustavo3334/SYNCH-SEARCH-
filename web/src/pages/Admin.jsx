@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { UserPlus, KeyRound, Power, ArrowRightLeft, Plus, Smartphone, Copy, Palette } from 'lucide-react';
+import { UserPlus, KeyRound, Mail, Power, ArrowRightLeft, Plus, Smartphone, Copy, Palette } from 'lucide-react';
 import { api } from '../api.js';
 import { useStore } from '../store.jsx';
 import { fmtInt, initials, relTime } from '../format.js';
@@ -26,6 +26,7 @@ export default function Admin() {
     const pw = window.prompt(`Senha provisória para ${u.name} (8+ caracteres, letras e números). A pessoa troca no próximo login.`);
     if (pw) run(() => api.patch(`/api/admin/users/${u.id}`, { password: pw }), 'Senha redefinida. Passe a senha provisória para a pessoa.');
   };
+  const editEmail = (u) => { const v = window.prompt(`E-mail de ${u.name} (recebe o código para trocar a senha). Deixe vazio para remover.`, u.email || ''); if (v !== null) run(() => api.patch(`/api/admin/users/${u.id}`, { email: v.trim() }), v.trim() ? 'E-mail salvo.' : 'E-mail removido.'); };
   const editSlug = (a) => { const v = window.prompt('Endereço do cliente (aparece no link de login)', a.slug || ''); if (v) run(() => api.patch(`/api/admin/accounts/${a.id}`, { slug: v.trim().toLowerCase() }), 'Endereço atualizado. O link antigo deixa de funcionar.'); };
   const editBrand = async (a) => { if (me?.account?.id !== a.id) await switchAccount(a.id); window.location.hash = '#/configuracoes'; };
   const loginUrl = (a) => `${window.location.origin}/?c=${a.slug}`;
@@ -60,7 +61,8 @@ export default function Admin() {
                       {a.users.map((u) => (
                         <div className="seller-row user-row" key={u.id}>
                           <span className="avatar">{initials(u.name)}</span>
-                          <span>{u.name} <span className="faint">@{u.username}{!u.active ? ' · desativado' : ''}{u.mustChange ? ' · senha provisória' : ''}</span><br /><small className="faint">{u.lastLoginAt ? `último acesso ${relTime(u.lastLoginAt)}` : 'nunca entrou'}</small></span>
+                          <span>{u.name} <span className="faint">@{u.username}{!u.active ? ' · desativado' : ''}{u.mustChange ? ' · senha provisória' : ''}</span><br /><small className="faint">{u.email || 'sem e-mail'} · {u.lastLoginAt ? `último acesso ${relTime(u.lastLoginAt)}` : 'nunca entrou'}</small></span>
+                          <button className="btn ghost sm icon" title="E-mail para recuperar a senha" onClick={() => editEmail(u)}><Mail size={14} strokeWidth={1.75} /></button>
                           <button className="btn ghost sm icon" title="Redefinir senha" onClick={() => resetPassword(u)}><KeyRound size={14} strokeWidth={1.75} /></button>
                           <button className="btn ghost sm icon" title={u.active ? 'Desativar login' : 'Reativar login'} onClick={() => run(() => api.patch(`/api/admin/users/${u.id}`, { active: !u.active }), u.active ? 'Login desativado.' : 'Login reativado.')}><Power size={14} strokeWidth={1.75} /></button>
                         </div>
@@ -114,7 +116,8 @@ export default function Admin() {
                   {data.admins.map((u) => (
                     <div className="seller-row user-row" key={u.id}>
                       <span className="avatar">{initials(u.name)}</span>
-                      <span>{u.name} <span className="faint">@{u.username}{u.id === me?.user?.id ? ' · você' : ''}</span></span>
+                      <span>{u.name} <span className="faint">@{u.username}{u.id === me?.user?.id ? ' · você' : ''}</span><br /><small className="faint">{u.email || 'sem e-mail'}</small></span>
+                      <button className="btn ghost sm icon" title="E-mail para recuperar a senha" onClick={() => editEmail(u)}><Mail size={14} strokeWidth={1.75} /></button>
                       <button className="btn ghost sm icon" title="Redefinir senha" onClick={() => resetPassword(u)}><KeyRound size={14} strokeWidth={1.75} /></button>
                       {u.id !== me?.user?.id && <button className="btn ghost sm icon" title={u.active ? 'Desativar' : 'Reativar'} onClick={() => run(() => api.patch(`/api/admin/users/${u.id}`, { active: !u.active }))}><Power size={14} strokeWidth={1.75} /></button>}
                     </div>

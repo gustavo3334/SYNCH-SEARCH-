@@ -1002,3 +1002,46 @@ table.leads tbody tr[aria-selected='true'] { background: var(--accent-soft); box
 .scope-seg button { padding: 0 12px; }
 .scope-hint { grid-column: 3 / -2; margin: 0; font-size: 12.5px; align-self: center; }
 @media (max-width: 1180px) { .scope-hint { grid-column: 1 / -1; } .searchbar .go { grid-column: auto; } }
+
+/* IA escreve a mensagem */
+.ai-write { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.ai-btn { border-color: color-mix(in oklab, var(--accent) 55%, transparent); color: var(--accent); background-color: color-mix(in oklab, var(--accent) 10%, transparent); font-weight: 600; }
+.ai-btn:hover:not(:disabled) { background-color: color-mix(in oklab, var(--accent) 18%, transparent); }
+.ai-insight { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; font-size: 13px; line-height: 1.45; color: var(--text-2, var(--muted)); background: color-mix(in oklab, var(--accent) 7%, transparent); }
+.ai-insight svg { flex: none; margin-top: 2px; color: var(--accent); }
+
+/* Prospectar: resumo da busca recolhida, filtros que saem da frente e cidade com sugestões */
+.search-summary { display: flex; align-items: center; gap: 12px; padding: 12px var(--gutter); border-bottom: 1px solid var(--line); background: var(--surface); animation: summary-in 260ms var(--ease); }
+.search-summary > svg { color: var(--accent); flex: none; }
+.search-summary .what { font-weight: 600; color: var(--strong); font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+.search-summary .where { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 14px; white-space: nowrap; }
+.search-summary .spacer { flex: 1; }
+@keyframes summary-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.searchbar { animation: summary-in 220ms var(--ease); }
+@media (prefers-reduced-motion: reduce) { .search-summary, .searchbar { animation: none; } }
+
+.workspace[data-filters='off'] { grid-template-columns: minmax(0, 1fr); }
+.workspace[data-filters='off'][data-panel='open'] { grid-template-columns: minmax(0, 1fr) var(--panel-w); }
+.workspace[data-filters='off'] .filters { display: none; }
+.workspace .filters-chip, .workspace .filters-toggle { display: inline-flex; }
+.filters-toggle.on { border-color: var(--accent); color: var(--accent); }
+
+.city-combo { position: relative; }
+.city-list { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; min-width: 240px; margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r); box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35); }
+.city-list li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-sm); cursor: pointer; font-size: 14px; }
+.city-list li svg { color: var(--text-3); flex: none; }
+.city-list li span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.city-list li b { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.city-list li.on { background: var(--surface-2); }
+.city-list li.on svg { color: var(--accent); }
+
+/* Informações das empresas maiores */
+table.leads { font-size: 15px; }
+table.leads td { height: 66px; }
+.biz { max-width: 420px; }
+.biz b { font-size: 16px; }
+.biz span { font-size: 14px; }
+.panel-head h2 { font-size: 24px; }
+.panel-head .meta { font-size: 14.5px; }
+.panel-head .links { font-size: 14px; }
+.panel-body { font-size: 15px; }

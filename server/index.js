@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { networkInterfaces } from 'node:os';
-import { db, gdb, getSetting, setSetting, getGlobal, setGlobal, listAccounts, migrateSingleTenant } from './db.js';
+import { db, gdb, getSetting, setSetting, getGlobal, setGlobal, listAccounts, migrateSingleTenant, isMemory } from './db.js';
 import { withAccount } from './tenant.js';
 import { NICHES, NICHE_BY_ID } from './niches.js';
 import { startSearch, getJob, cancelSearch, rescoreBusiness, rescoreAll, phoneFilter, phoneFilterSql, phoneKindSql } from './jobs.js';
@@ -15,7 +15,8 @@ import { PRIOR, FEATURE_INFO, FEATURE_GROUPS, currentWeights, trainFromOutcomes,
 import { testGoogleKey } from './sources/google.js';
 import { rfbStatus, startRfbImport, cancelRfbImport, latestMonth, UFS } from './sources/rfb.js';
 import { bus, waStatus, connectWhatsApp, disconnectWhatsApp, hasSession, migrateLegacyWaAuth } from './whatsapp.js';
-import { aiReady, testGeminiKey, DEFAULT_BRIEF, defaultBriefFor, aiModel, probeModels, LOSS_REASONS, LOSS_REASON_IDS, draftProposal } from './agent.js';
+import { aiReady, testGeminiKey, DEFAULT_BRIEF, defaultBriefFor, aiModel, probeModels, LOSS_REASONS, LOSS_REASON_IDS, draftProposal, draftFirstMessage, friendlyError } from './agent.js';
+import { suggestCities, warmCities } from './cities.js';
 import { aiInfo, sendFromApp, setAi, listMessages, aiSummary, answerAll, ignoredNumbers, sweepSilent } from './conversations.js';
 import * as auth from './auth.js';
 import { addDnc, removeDnc, listDnc } from './dnc.js';
@@ -104,7 +105,34 @@ app.get('/brand/:id/logo', (req, res) => {
 });
 
 // Tudo abaixo de /api exige login. A conta da sessão vira o contexto da requisição.
-const OPEN_WHEN_MUST_CHANGE = new Set(['/auth/me', '/auth/password', '/auth/logout']);
+// "Esqueci minha senha": abertas, com limite por IP.
+const forgotHits = new Map();
+const forgotLimited = (ip) => {
+  const now = Date.now();
+  const list = (forgotHits.get(ip) || []).filter((t) => now - t < 3600e3);
+  list.push(now); forgotHits.set(ip, list);
+  return list.length > 10;
+};
+app.post('/api/auth/forgot', async (req, res) => {
+  if (!auth.emailCodesOn()) return bad(res, 'A recuperação por e-mail ainda não foi ativada. Peça ao administrador uma senha provisória.', 503);
+  if (forgotLimited(ipOf(req))) return bad(res, 'Muitos pedidos. Tente de novo mais tarde.', 429);
+  try { await auth.forgotPassword(req.body?.login); res.json({ ok: true, message: 'Se esse login tiver e-mail cadastrado, o código chega em instantes. Olhe também o spam.' }); }
+  catch (e) { bad(res, e.message); }
+});
+app.post('/api/auth/reset', (req, res) => {
+  const ip = ipOf(req);
+  const wait = auth.loginBlocked(ip);
+  if (wait) return bad(res, `Muitas tentativas. Tente de novo em ${wait} s.`, 429);
+  const userId = auth.userIdForLogin(req.body?.login);
+  try {
+    if (!userId) throw new Error('Código vencido ou inexistente. Peça um novo.');
+    auth.resetPasswordWithCode(userId, req.body?.code, req.body?.next);
+    auth.loginOk(ip);
+    res.json({ ok: true });
+  } catch (e) { if (/incorreto|vencido/.test(e.message)) auth.loginFailed(ip); bad(res, e.message); }
+});
+
+const OPEN_WHEN_MUST_CHANGE = new Set(['/auth/me', '/auth/password', '/auth/logout', '/auth/email', '/auth/email/code']);
 const ensuredSellers = new Set();
 app.use('/api', (req, res, next) => {
   const s = auth.sessionFor(auth.parseCookies(req.get('cookie'))[auth.COOKIE]);
@@ -128,7 +156,7 @@ const adminOnly = (req, res, next) => (isAdmin(req) ? next() : bad(res, 'Só o a
 
 app.get('/api/auth/me', (req, res) => {
   const accounts = isAdmin(req) ? listAccounts() : listAccounts().filter((a) => a.id === req.user.accountId);
-  res.json({ user: req.user, account: req.session.accountId ? { id: req.session.accountId, name: accountName(req.session.accountId) } : null, accounts, brand: brandFor(req.session.accountId) });
+  res.json({ emailCodes: auth.emailCodesOn(), user: req.user, account: req.session.accountId ? { id: req.session.accountId, name: accountName(req.session.accountId) } : null, accounts, brand: brandFor(req.session.accountId) });
 });
 // Endereço público: no Render vem de RENDER_EXTERNAL_URL; em outro servidor, o sistema aprende
 // sozinho com o primeiro acesso por HTTPS num domínio de verdade (sem campo para preencher).
@@ -148,8 +176,35 @@ app.post('/api/auth/profile', (req, res) => {
   if (name.length < 2) return bad(res, 'Escreva seu nome.');
   try { res.json(auth.updateUser(req.user.id, { name })); } catch (e) { bad(res, e.message); }
 });
+// Trocar a senha: com o e-mail ativado e cadastrado, exige o código enviado para o e-mail.
+// Na primeira entrada (senha provisória) vale a senha provisória.
+app.post('/api/auth/password/code', async (req, res) => {
+  if (!auth.emailCodesOn()) return bad(res, 'O envio de código por e-mail ainda não foi ativado no servidor.', 503);
+  try { res.json(await auth.sendPasswordCode(req.user.id)); } catch (e) { bad(res, e.message); }
+});
 app.post('/api/auth/password', (req, res) => {
-  try { auth.changeOwnPassword(req.user.id, req.body?.current, req.body?.next); res.json({ ok: true }); } catch (e) { bad(res, e.message); }
+  try {
+    if (req.body?.code) {
+      auth.resetPasswordWithCode(req.user.id, req.body.code, req.body?.next);
+      // a troca derruba as sessões; abre uma nova para quem acabou de trocar
+      const r = auth.login(req.user.username, req.body.next);
+      if (r) res.set('Set-Cookie', auth.sessionCookie(r.token, { secure: req.secure }));
+      return res.json({ ok: true });
+    }
+    if (auth.emailCodesOn() && req.user.email && !req.user.mustChange) return bad(res, 'Para trocar a senha, peça o código no seu e-mail.');
+    auth.changeOwnPassword(req.user.id, req.body?.current, req.body?.next); res.json({ ok: true });
+  } catch (e) { bad(res, e.message); }
+});
+// E-mail do login: com o envio ativado, só grava depois de confirmar o código mandado para ele.
+app.post('/api/auth/email/code', async (req, res) => {
+  if (!auth.emailCodesOn()) return bad(res, 'O envio de código por e-mail ainda não foi ativado no servidor.', 503);
+  try { res.json(await auth.sendEmailCode(req.user.id, req.body?.email)); } catch (e) { bad(res, e.message); }
+});
+app.post('/api/auth/email', (req, res) => {
+  try {
+    if (auth.emailCodesOn()) return res.json(auth.confirmEmail(req.user.id, req.body?.email, req.body?.code));
+    res.json(auth.setEmailDirect(req.user.id, req.body?.email));
+  } catch (e) { bad(res, e.message); }
 });
 app.post('/api/auth/account', adminOnly, (req, res) => {
   try { auth.switchAccount(req.session.token, req.body?.accountId); res.json({ ok: true }); } catch (e) { bad(res, e.message); }
@@ -665,6 +720,27 @@ app.post('/api/leads/:id/dnc', (req, res) => {
   res.json({ lead: rowToLead(db.prepare('SELECT * FROM businesses WHERE id = ?').get(row.id)) });
 });
 
+// ---------- sugestões de cidade ----------
+app.get('/api/cities', async (req, res) => {
+  try { res.json({ cities: await suggestCities(String(req.query.q || '').slice(0, 60), { uf: req.query.uf || null }) }); }
+  catch (e) { bad(res, e.message); }
+});
+
+// ---------- IA escreve a mensagem de abordagem ----------
+app.post('/api/leads/:id/ai-message', async (req, res) => {
+  if (!aiReady()) return bad(res, 'Para a IA escrever, cadastre a chave do Google Gemini em Configurações → WhatsApp e IA.');
+  const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(req.params.id));
+  if (!row) return bad(res, 'Lead não encontrado.', 404);
+  const history = db.prepare('SELECT direction, author, text FROM messages WHERE business_id = ? ORDER BY id').all(row.id);
+  const kind = req.body?.kind === 'followup' || (row.first_contact_at && !history.some((m) => m.direction === 'in')) ? 'followup' : 'whatsapp';
+  try {
+    let audit = null; try { audit = JSON.parse(row.audit || 'null'); } catch { /* sem auditoria */ }
+    const out = await draftFirstMessage({ ...row, audit }, history, { company: companyName(), seller: who(req) || '', kind, tone: req.body?.tone || '' });
+    db.prepare('INSERT INTO events(business_id, who, type, detail) VALUES(?,?,?,?)').run(row.id, who(req), 'ia', 'mensagem escrita pela IA');
+    res.json({ ...out, kind });
+  } catch (e) { bad(res, friendlyError ? friendlyError(e) : e.message); }
+});
+
 // ---------- proposta ----------
 
 app.post('/api/leads/:id/proposal', async (req, res) => {
@@ -889,6 +965,7 @@ function startBackground() {
 const PORT = Number(process.env.SYNCH_PORT) || Number(process.env.PORT) || 3000; // o Render define PORT
 startBackups();
 startCloudSync();
+if (!isMemory) setTimeout(warmCities, 5000).unref?.(); // baixa a lista de cidades do IBGE em segundo plano
 app.listen(PORT, '0.0.0.0', () => {
   const lan = Object.values(networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
   console.log(`${platformName()} em http://localhost:${PORT}${lan ? `  (rede local: http://${lan}:${PORT})` : ''}`);

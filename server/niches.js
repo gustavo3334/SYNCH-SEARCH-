@@ -77,6 +77,10 @@ export const NICHES = [
   { id: 'transportadora', cnae: ['4930201', '4930202', '4930204'], label: 'Transportadoras e mudanças', group: 'Empresas e indústria', tier: 'A', google: ['transportadora', 'empresa de mudanças'], osm: ['"office"="logistics"', '"office"="moving_company"'], best: 'ter–qui, 9h–11h' },
   { id: 'distribuidora', cnae: ['4639701', '4691500'], label: 'Distribuidoras e atacados', group: 'Empresas e indústria', tier: 'A', google: ['distribuidora', 'atacadista'], osm: ['"shop"="wholesale"'], best: 'ter–qui, 9h–11h' },
   { id: 'veiculos', cnae: ['4511101', '4511102'], label: 'Lojas de veículos', group: 'Empresas e indústria', tier: 'A', google: ['loja de carros seminovos'], osm: ['"shop"="car"'], best: 'ter–qui, 10h–12h' },
+  // Indústria (CNAE seção C, divisões 10 a 33). cnaePrefix pega a divisão inteira; os CNAEs exatos
+  // dos outros segmentos (confecção, móveis, gráfica, confeitaria…) continuam valendo primeiro.
+  { id: 'fabricante', cnaePrefix: ['10', '11', '13', '14', '15', '16', '18', '22', '31', '32'], cnae: ['2063100'], label: 'Fabricantes (alimentos, bebidas, roupas, cosméticos, móveis)', group: 'Empresas e indústria', tier: 'A', google: ['fábrica', 'fabricante'], osm: ['"craft"="brewery"', '"craft"="winery"', '"man_made"="works"]["product"'], best: 'ter–qui, 9h–11h' },
+  { id: 'industria', cnaePrefix: ['17', '19', '20', '21', '23', '24', '25', '26', '27', '28', '29', '30', '33'], label: 'Indústrias (metal, química, plástico, máquinas)', group: 'Empresas e indústria', tier: 'A', google: ['indústria', 'metalúrgica'], osm: ['"man_made"="works"', '"landuse"="industrial"]["name"'], best: 'ter–qui, 8h–10h' },
   { id: 'confeccao', cnae: ['1412601'], label: 'Confecções', group: 'Empresas e indústria', tier: 'B', google: ['confecção de roupas'], osm: ['"craft"="dressmaker"'], best: 'ter–qui, 9h–11h' },
 
   // Hospedagem e eventos
@@ -117,9 +121,12 @@ const NAME_HINTS = {
 export const CNAE_TO_NICHES = {};
 for (const n of NICHES) for (const c of n.cnae || []) (CNAE_TO_NICHES[c] ||= []).push(n.id);
 
+const PREFIX_TO_NICHE = {};
+for (const n of NICHES) for (const p of n.cnaePrefix || []) PREFIX_TO_NICHE[p] = n.id;
+
 export function nicheForCnae(cnae, name = '') {
   const list = CNAE_TO_NICHES[cnae];
-  if (!list) return null;
+  if (!list) return PREFIX_TO_NICHE[String(cnae || '').slice(0, 2)] || null;
   if (list.length === 1) return list[0];
   for (const id of list) if (NAME_HINTS[id]?.test(name)) return id;
   return list.find((id) => !NAME_HINTS[id]) || list[0];

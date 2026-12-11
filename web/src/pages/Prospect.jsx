@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Map as MapIcon, List, Download, AlertTriangle, X, Info, SearchX, Route } from 'lucide-react';
+import { Search, Map as MapIcon, List, Download, AlertTriangle, X, Info, SearchX, Route, MapPin, ChevronDown } from 'lucide-react';
 import { api, qs } from '../api.js';
 import { useStore } from '../store.jsx';
 import { PAINS, fmtInt, visitRoute } from '../format.js';
@@ -39,6 +39,49 @@ const SORTERS = {
   name: (a, b) => a.name.localeCompare(b.name, 'pt-BR'),
 };
 
+/** Campo de cidade com sugestões (todas as cidades do Brasil, via IBGE). */
+function CityInput({ value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState([]);
+  const [hi, setHi] = useState(0);
+  const seq = useRef(0);
+  useEffect(() => {
+    const q = value.trim();
+    if (!open || q.length < 2) { setItems([]); return undefined; }
+    const my = ++seq.current;
+    const t = setTimeout(() => {
+      api.get(`/api/cities${qs({ q })}`).then((r) => { if (my === seq.current) { setItems(r.cities || []); setHi(0); } }).catch(() => {});
+    }, 140);
+    return () => clearTimeout(t);
+  }, [value, open]);
+  const pick = (c) => { onChange(c.label); setOpen(false); setItems([]); };
+  const exact = items.length === 1 && items[0].label.toLowerCase() === value.trim().toLowerCase();
+  const show = open && items.length > 0 && !exact;
+  return (
+    <div className="city-combo">
+      <input className="input" placeholder="Digite a cidade" value={value} autoComplete="off" role="combobox" aria-expanded={show} aria-autocomplete="list" aria-controls="city-list"
+        onChange={(e) => { onChange(e.target.value); setOpen(true); }}
+        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 120)}
+        onKeyDown={(e) => {
+          if (!show) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(items.length - 1, h + 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(0, h - 1)); }
+          else if (e.key === 'Enter' || e.key === 'Tab') { if (items[hi]) { if (e.key === 'Enter') e.preventDefault(); pick(items[hi]); } }
+          else if (e.key === 'Escape') setOpen(false);
+        }} />
+      {show && (
+        <ul className="city-list" id="city-list" role="listbox">
+          {items.map((c, i) => (
+            <li key={c.label} role="option" aria-selected={i === hi} className={i === hi ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); pick(c); }} onMouseEnter={() => setHi(i)}>
+              <MapPin size={14} strokeWidth={1.75} /><span>{c.name}</span><b>{c.uf}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function CheckList({ options, value, onChange, counts }) {
   return options.map((o) => (
     <label className="check" key={o.id}>
@@ -65,6 +108,11 @@ export default function Prospect() {
   const [selectedId, setSelectedId] = useState(() => Number(new URLSearchParams(window.location.search).get('lead')) || null);
   const [freshIds, setFreshIds] = useState(() => new Set());
   const [formError, setFormError] = useState('');
+  // Depois de buscar, o formulário recolhe numa linha de resumo e os filtros saem da frente,
+  // para a lista de empresas ganhar espaço.
+  const [editing, setEditing] = useState(() => !load('synch.searchId', null));
+  const [showFilters, setShowFilters] = useState(() => load('synch.showFilters', false));
+  useEffect(() => save('synch.showFilters', showFilters), [showFilters]);
   const esRef = useRef(null);
   const reqSeq = useRef(0);
 
@@ -160,6 +208,8 @@ export default function Prospect() {
       setSearchId(id);
       setScope('search');
       setSelectedId(null);
+      setEditing(false);
+      setShowFilters(false);
       setData({ leads: [], totals: null, loading: false, error: '' });
       setLive({ stage: 'geocode', message: 'Localizando a região…', done: false });
       follow(id);
@@ -200,7 +250,17 @@ export default function Prospect() {
         <span className="sub">Encontre empresas que vocês podem ajudar, da mais quente à mais fria.</span>
       </div>
 
-      <form className="searchbar" onSubmit={(e) => { e.preventDefault(); runSearch(); }}>
+      {!editing && hasAnySearch && (
+        <div className="search-summary">
+          <Search size={16} strokeWidth={2} />
+          <span className="what">{form.niches.map((id) => niches.find((n) => n.id === id)?.label || id).join(', ') || 'Sem segmento'}</span>
+          <span className="where"><MapPin size={14} strokeWidth={1.75} />{(form.scope || 'cidade') === 'cidade' ? `${form.city || '—'}${form.neighborhood ? ` · ${form.neighborhood}` : ''} · ${form.radiusKm} km` : form.scope === 'estado' ? `Estado: ${form.uf}` : 'Brasil inteiro'}</span>
+          <span className="spacer" />
+          {running && <button type="button" className="btn sm" onClick={cancel}><X size={14} strokeWidth={1.75} />Cancelar</button>}
+          <button type="button" className="btn sm" onClick={() => setEditing(true)}><ChevronDown size={14} strokeWidth={1.75} />Editar busca</button>
+        </div>
+      )}
+      {(editing || !hasAnySearch) && <form className="searchbar" onSubmit={(e) => { e.preventDefault(); runSearch(); }}>
         <div className="field"><span>Segmentos</span><NichePicker id="f-niches" niches={niches} value={form.niches} onChange={(v) => setForm({ ...form, niches: v })} /></div>
         <div className="field"><span>Onde</span>
           <div className="seg scope-seg" role="group" aria-label="Onde buscar">
@@ -208,7 +268,7 @@ export default function Prospect() {
           </div>
         </div>
         {(form.scope || 'cidade') === 'cidade' && (<>
-          <label className="field"><span>Cidade</span><input className="input" placeholder="Campinas, SP" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></label>
+          <div className="field"><span>Cidade</span><CityInput value={form.city} onChange={(v) => setForm((f) => ({ ...f, city: v }))} /></div>
           <label className="field"><span>Bairro (opcional)</span><input className="input" placeholder="Cambuí" value={form.neighborhood} onChange={(e) => setForm({ ...form, neighborhood: e.target.value })} /></label>
           <label className="field"><span>Raio</span>
             <select className="select num" value={form.radiusKm} onChange={(e) => setForm({ ...form, radiusKm: Number(e.target.value) })}>
@@ -227,10 +287,11 @@ export default function Prospect() {
         <div className="go">
           {running ? <button type="button" className="btn" onClick={cancel}><X size={15} strokeWidth={1.75} />Cancelar</button>
             : <button type="submit" className="btn primary"><Search size={15} strokeWidth={2} />Buscar leads</button>}
+          {hasAnySearch && !running && <button type="button" className="btn ghost" onClick={() => setEditing(false)}>Fechar</button>}
         </div>
-      </form>
+      </form>}
 
-      <AutoSearches form={form} onRun={(id) => { setSearchId(id); setScope('search'); setSelectedId(null); setLive({ stage: 'geocode', message: 'Localizando a região…', done: false }); follow(id); }} />
+      {(editing || !hasAnySearch) && <AutoSearches form={form} onRun={(id) => { setSearchId(id); setScope('search'); setSelectedId(null); setLive({ stage: 'geocode', message: 'Localizando a região…', done: false }); follow(id); }} />}
 
       {formError && <div className="notice error" role="alert"><AlertTriangle size={15} strokeWidth={1.75} />{formError}</div>}
       {running && (
@@ -268,7 +329,7 @@ export default function Prospect() {
           </div>
         </div>
       ) : (
-        <div className="workspace" data-panel={selectedId ? 'open' : 'closed'}>
+        <div className="workspace" data-panel={selectedId ? 'open' : 'closed'} data-filters={showFilters ? 'on' : 'off'}>
           <aside className="filters" aria-label="Filtros">
             <div className="filter-group">
               <h3>Temperatura</h3>
@@ -315,7 +376,7 @@ export default function Prospect() {
                 {running ? <><b className="num">{fmtInt(data.leads.length)}</b> pontuados até agora</>
                   : tot ? <><b className="num">{fmtInt(tot.total)}</b> leads{!selectedId && <> · <span className="num">{fmtInt(tot.quente || 0)}</span> quentes</>}</> : ''}
               </span>
-              <button className="btn sm filters-chip" onClick={() => setSelectedId(null)} title={`Filtrando: ${filters.temperature.map((t) => t[0].toUpperCase() + t.slice(1)).join(' + ') || 'todas as temperaturas'}. Feche o painel para ver os filtros.`}>
+              <button className={`btn sm filters-toggle${showFilters ? ' on' : ''}`} aria-pressed={showFilters} onClick={() => { setShowFilters((v) => !v); setSelectedId(null); }} title={`Filtrando: ${filters.temperature.map((t) => t[0].toUpperCase() + t.slice(1)).join(' + ') || 'todas as temperaturas'}`}>
                 Filtros{filterCount > 0 && <span className="num"> · {filterCount}</span>}
               </button>
               <span className="spacer" />

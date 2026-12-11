@@ -78,6 +78,95 @@ function ProfileSection() {
   );
 }
 
+function EmailSection() {
+  const { me, loadMe, toast } = useStore();
+  const codes = Boolean(me?.emailCodes);
+  const [email, setEmail] = useState(me?.user?.email || '');
+  const [code, setCode] = useState('');
+  const [sentTo, setSentTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setEmail(me?.user?.email || ''); }, [me?.user?.email]);
+  const dirty = email.trim().toLowerCase() !== (me?.user?.email || '');
+  const go = async (fn) => { setBusy(true); try { await fn(); } catch (err) { toast(err.message); } finally { setBusy(false); } };
+  const submit = (e) => {
+    e.preventDefault();
+    if (!codes) return go(async () => { await api.post('/api/auth/email', { email: email.trim() }); await loadMe(); toast('E-mail salvo.'); });
+    if (!sentTo) return go(async () => { const r = await api.post('/api/auth/email/code', { email: email.trim() }); setSentTo(r.to); setCode(''); });
+    go(async () => { await api.post('/api/auth/email', { email: sentTo, code }); setSentTo(''); setCode(''); await loadMe(); toast('E-mail confirmado.'); });
+  };
+  return (
+    <section className="card-box" id="email">
+      <header><h2>Seu e-mail</h2><p>É para onde vai o código quando você quiser trocar a senha ou esquecer a senha.{codes ? ' Para salvar, confirme o código que mandamos para o e-mail novo.' : ''}</p></header>
+      <form className="content" onSubmit={submit}>
+        <label className="field"><span>E-mail</span>
+          <input className="input" type="email" value={email} maxLength={120} autoComplete="email" placeholder="voce@empresa.com" disabled={Boolean(sentTo)} onChange={(e) => setEmail(e.target.value)} />
+        </label>
+        {sentTo && (
+          <label className="field"><span>Código enviado para {sentTo}</span>
+            <input className="input num" inputMode="numeric" autoComplete="one-time-code" maxLength={7} autoFocus placeholder="000000" value={code} onChange={(e) => setCode(e.target.value)} />
+          </label>
+        )}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn primary" disabled={busy || (sentTo ? code.replace(/\D/g, '').length !== 6 : !dirty || !email.trim())}>
+            {busy ? 'Aguarde…' : sentTo ? 'Confirmar e-mail' : codes ? 'Enviar código de confirmação' : 'Salvar e-mail'}
+          </button>
+          {sentTo && <button type="button" className="btn ghost" onClick={() => { setSentTo(''); setCode(''); }}>Cancelar</button>}
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function PasswordSection() {
+  const { me, toast, loadMe } = useStore();
+  const codes = Boolean(me?.emailCodes);
+  const hasEmail = Boolean(me?.user?.email);
+  const useCode = codes && hasEmail;
+  const [f, setF] = useState({ current: '', code: '', next: '', again: '' });
+  const [sentTo, setSentTo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = async (fn) => { setBusy(true); try { await fn(); } catch (err) { toast(err.message); } finally { setBusy(false); } };
+  const sendCode = () => go(async () => { const r = await api.post('/api/auth/password/code'); setSentTo(r.to); });
+  const submit = (e) => {
+    e.preventDefault();
+    if (f.next !== f.again) return toast('As duas senhas novas não são iguais.');
+    go(async () => {
+      await api.post('/api/auth/password', useCode ? { code: f.code, next: f.next } : { current: f.current, next: f.next });
+      setF({ current: '', code: '', next: '', again: '' }); setSentTo(''); await loadMe(); toast('Senha trocada.');
+    });
+  };
+  return (
+    <section className="card-box" id="senha">
+      <header><h2>Trocar a senha</h2><p>{useCode ? 'Por segurança, mandamos um código para o seu e-mail antes de trocar a senha.' : codes ? 'Cadastre seu e-mail acima para trocar a senha com um código enviado por e-mail.' : 'Use pelo menos 8 caracteres, misturando letras e números.'}</p></header>
+      {useCode && !sentTo ? (
+        <div className="content"><div><button className="btn primary" disabled={busy} onClick={sendCode}>{busy ? 'Enviando…' : `Enviar código para ${me.user.emailMasked}`}</button></div></div>
+      ) : (codes && !hasEmail) ? null : (
+        <form className="content" onSubmit={submit}>
+          {useCode ? (
+            <label className="field"><span>Código enviado para {sentTo}</span>
+              <input className="input num" inputMode="numeric" autoComplete="one-time-code" maxLength={7} autoFocus placeholder="000000" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} required />
+            </label>
+          ) : (
+            <label className="field"><span>Senha atual</span>
+              <input className="input" type="password" autoComplete="current-password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} required />
+            </label>
+          )}
+          <label className="field"><span>Senha nova</span>
+            <input className="input" type="password" autoComplete="new-password" minLength={8} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} required />
+          </label>
+          <label className="field"><span>Repita a senha nova</span>
+            <input className="input" type="password" autoComplete="new-password" minLength={8} value={f.again} onChange={(e) => setF({ ...f, again: e.target.value })} required />
+          </label>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn primary" disabled={busy}>{busy ? 'Salvando…' : 'Trocar a senha'}</button>
+            {useCode && <button type="button" className="btn ghost" disabled={busy} onClick={sendCode}>Mandar outro código</button>}
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 const PHONE_OPTIONS = [
   { id: 'telefone', title: 'Celular e fixo (recomendado)', text: 'Padrão. Celular vai para a fila de WhatsApp; fixo vai para a lista "Só ligação". Empresas sem número e 0800 ficam de fora.' },
   { id: 'celular', title: 'Só empresas com celular (WhatsApp)', text: 'Só entra quem dá para chamar no WhatsApp. Fixos ficam de fora.' },
@@ -258,6 +347,8 @@ export default function Settings() {
       <div className="page-body">
         <div className="settings">
           <ProfileSection />
+          <EmailSection />
+          <PasswordSection />
           {isAdmin && s && <BrandEditor settings={s} reload={load} />}
           {s && <WhatsAppSettings settings={s} reload={load} />}
 

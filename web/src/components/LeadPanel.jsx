@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Mail, ChevronUp, ChevronDown, X, MapPin, ExternalLink, Globe, MessageCircle, Phone, RefreshCw, AlertTriangle, CheckCircle2, XCircle, Info, Clock, Copy, Ban,
+  Mail, Search, ChevronUp, ChevronDown, X, MapPin, ExternalLink, Globe, MessageCircle, Phone, RefreshCw, AlertTriangle, CheckCircle2, XCircle, Info, Clock, Copy, Ban,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useStore } from '../store.jsx';
@@ -93,6 +93,16 @@ function Approach({ lead, onAction, onSent }) {
   const alts = lead.approach?.alternatives || [];
   const firstContact = !lead.firstContactAt;
   const ap = lead.approach || {};
+  const [ai, setAi] = useState({ busy: false, insight: '', tone: '', open: false });
+  useEffect(() => { setAi({ busy: false, insight: '', tone: '', open: false }); }, [lead.id]);
+  const writeWithAi = async () => {
+    setAi((s) => ({ ...s, busy: true }));
+    try {
+      const r = await api.post(`/api/leads/${lead.id}/ai-message`, { tone: ai.tone });
+      setText(r.message); setVariant('IA');
+      setAi((s) => ({ ...s, busy: false, insight: r.insight }));
+    } catch (e) { toast(e.message, { ms: 7000 }); setAi((s) => ({ ...s, busy: false })); }
+  };
   const waBase = ap.whatsappUrl ? ap.whatsappUrl.split('?')[0] : null;
 
   return (
@@ -114,6 +124,16 @@ function Approach({ lead, onAction, onSent }) {
             </div>
           )}
           {firstContact && alts.length > 1 && <p className="faint hint" style={{ margin: '0 0 8px' }}>★ = versão escolhida pelo teste A/B (a que mais tem gerado resposta). Você pode trocar.</p>}
+          <div className="ai-write">
+            <button type="button" className="btn ai-btn" onClick={writeWithAi} disabled={ai.busy} title="A IA lê os dados desta empresa e da sua agência e escreve a mensagem">
+              <Search size={15} strokeWidth={2} />{ai.busy ? 'Analisando a empresa…' : text && variant === 'IA' ? 'Escrever outra com IA' : 'IA escreve a mensagem'}
+            </button>
+            <button type="button" className="btn ghost sm" onClick={() => setAi((s) => ({ ...s, open: !s.open }))} aria-expanded={ai.open}>Dar um foco</button>
+          </div>
+          {ai.open && (
+            <input className="input" style={{ marginBottom: 8 }} maxLength={300} value={ai.tone} placeholder="Ex.: falar do Google Maps, tom mais formal, citar o case de clínica" onChange={(e) => setAi((s) => ({ ...s, tone: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); writeWithAi(); } }} />
+          )}
+          {ai.insight && <p className="ai-insight"><Search size={13} strokeWidth={2} /><span><b>O que a IA entendeu:</b> {ai.insight}</span></p>}
           <textarea className="textarea" rows={7} value={text} onChange={(e) => setText(e.target.value)} aria-label="Mensagem de WhatsApp" />
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             {waBase && wa?.status === 'open' ? (

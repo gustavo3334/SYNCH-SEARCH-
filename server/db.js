@@ -112,6 +112,20 @@ CREATE TABLE IF NOT EXISTS rfb_phone_freq (phone TEXT PRIMARY KEY, n INTEGER);
   for (const [name, type] of Object.entries({ slug: 'TEXT', brand: 'TEXT', logo: 'BLOB', logo_mime: 'TEXT' })) if (!have.has(name)) gdb.exec(`ALTER TABLE accounts ADD COLUMN ${name} ${type}`);
   gdb.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_slug ON accounts(slug) WHERE slug IS NOT NULL');
 }
+// E-mail de cada login (recebe o código para trocar a senha) e os códigos enviados.
+{
+  const have = new Set(gdb.prepare('PRAGMA table_info(users)').all().map((c) => c.name));
+  if (!have.has('email')) gdb.exec('ALTER TABLE users ADD COLUMN email TEXT');
+  gdb.exec(`CREATE TABLE IF NOT EXISTS auth_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    purpose TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  )`);
+}
 
 // ---------------------------------------------------------------- bancos das contas
 const TENANT_SCHEMA = `
@@ -355,6 +369,8 @@ export function setGlobal(key, value) {
 }
 
 export function getSetting(key, fallback = null) {
+  // Chave do Google Places também pode vir do servidor (Render > Environment: GOOGLE_PLACES_KEY).
+  if (key === 'googleKey') return getGlobal(key, '') || process.env.GOOGLE_PLACES_KEY || fallback;
   if (GLOBAL_KEYS.has(key)) return getGlobal(key, fallback);
   if (currentAccount() == null) return fallback;
   return parseVal(db.prepare('SELECT value FROM settings WHERE key = ?').get(key), fallback);

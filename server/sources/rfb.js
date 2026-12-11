@@ -174,7 +174,7 @@ export function startRfbImport({ ufs, parts, skipSimples = false }) {
       } else if (name.startsWith('Estabelecimentos')) {
         await eachLine(path, (f) => {
           // 5 = situação cadastral (02 = ativa), 11 = CNAE principal, 19 = UF
-          if (f[5] !== '02' || !wanted.has(f[19]) || !CNAE_TO_NICHES[f[11]]) return;
+          if (f[5] !== '02' || !wanted.has(f[19]) || !nicheForCnae(f[11])) return;
           const fantasia = f[4]?.trim() || null;
           const email = (f[27] || '').trim().toLowerCase() || null;
           const tel = (ddd, n) => (n && n.trim() ? `${(ddd || '').trim()}${n.trim()}`.replace(/\D/g, '') : null);

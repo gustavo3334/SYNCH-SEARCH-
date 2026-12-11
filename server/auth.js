@@ -7,7 +7,8 @@ import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { gdb, DATA_DIR, isMemory, listAccounts, openTenant } from './db.js';
-import { slugify } from './brand.js';
+import { slugify, platformName } from './brand.js';
+import { sendMail, mailEnabled } from './mailer.js';
 
 const SESSION_DAYS = 30;
 export const COOKIE = 'synch_sid';
@@ -42,7 +43,8 @@ const randomPassword = () => {
 };
 
 // ---------------------------------------------------------------- usuários
-const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, role: u.role, accountId: u.account_id, active: Boolean(u.active), mustChange: Boolean(u.must_change), lastLoginAt: u.last_login_at });
+const maskEmail = (e) => { if (!e) return null; const [a, d] = String(e).split('@'); return `${a.slice(0, 2)}${'•'.repeat(Math.max(1, a.length - 2))}@${d}`; };
+const publicUser = (u) => u && ({ id: u.id, username: u.username, name: u.name, email: u.email || null, emailMasked: maskEmail(u.email), role: u.role, accountId: u.account_id, active: Boolean(u.active), mustChange: Boolean(u.must_change), lastLoginAt: u.last_login_at });
 
 export function listUsers() {
   return gdb.prepare('SELECT * FROM users ORDER BY role, account_id, name').all().map(publicUser);
@@ -88,7 +90,7 @@ function renameEverywhere(user, from, to) {
   }
 }
 
-export function updateUser(id, { name, password, active, accountId }) {
+export function updateUser(id, { name, password, active, accountId, email }) {
   const u = gdb.prepare('SELECT * FROM users WHERE id = ?').get(Number(id));
   if (!u) throw new Error('Usuário não encontrado.');
   if (name !== undefined) {
@@ -109,6 +111,7 @@ export function updateUser(id, { name, password, active, accountId }) {
     gdb.prepare('UPDATE users SET active = ? WHERE id = ?').run(active ? 1 : 0, u.id);
     if (!active) gdb.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
   }
+  if (email !== undefined) setEmailDirect(u.id, email);
   if (accountId !== undefined && u.role === 'vendedor') {
     if (!gdb.prepare('SELECT 1 FROM accounts WHERE id = ?').get(Number(accountId))) throw new Error('Conta inválida.');
     gdb.prepare('UPDATE users SET account_id = ? WHERE id = ?').run(Number(accountId), u.id);
@@ -124,6 +127,116 @@ export function changeOwnPassword(userId, current, next) {
   if (err) throw new Error(err);
   if (current === next) throw new Error('A senha nova precisa ser diferente da atual.');
   gdb.prepare('UPDATE users SET pass_hash = ?, must_change = 0 WHERE id = ?').run(hashPassword(next), userId);
+}
+
+// ---------------------------------------------------------------- código por e-mail
+// Troca de senha (logado ou "esqueci minha senha") e confirmação de e-mail novo usam um código de
+// 6 dígitos que vale 15 minutos, aceita 5 tentativas e só pode ser pedido 1 vez por minuto.
+const CODE_MINUTES = 15;
+const MAX_TRIES = 5;
+export const normEmail = (e) => String(e || '').trim().toLowerCase();
+export const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normEmail(e)) && normEmail(e).length <= 120;
+const codeHash = (userId, purpose, code) => scryptSync(`${userId}:${purpose}:${code}`, 'synch-code', 32).toString('base64');
+
+function issueCode(userId, purpose) {
+  const recent = gdb.prepare(`SELECT COUNT(*) n FROM auth_codes WHERE user_id = ? AND created_at > datetime('now', '-60 seconds')`).get(userId).n;
+  if (recent) throw new Error('Já mandamos um código agora há pouco. Espere 1 minuto para pedir outro.');
+  const hour = gdb.prepare(`SELECT COUNT(*) n FROM auth_codes WHERE user_id = ? AND created_at > datetime('now', '-1 hour')`).get(userId).n;
+  if (hour >= 6) throw new Error('Muitos códigos pedidos na última hora. Tente de novo mais tarde.');
+  const code = String(randomBytes(4).readUInt32BE() % 1000000).padStart(6, '0');
+  gdb.prepare(`DELETE FROM auth_codes WHERE (user_id = ? AND purpose = ?) OR created_at < datetime('now', '-1 day')`).run(userId, purpose);
+  gdb.prepare(`INSERT INTO auth_codes(user_id, purpose, code_hash, expires_at) VALUES(?,?,?, datetime('now', '+${CODE_MINUTES} minutes'))`).run(userId, purpose, codeHash(userId, purpose, code));
+  return code;
+}
+
+function checkCode(userId, purpose, code) {
+  const row = gdb.prepare(`SELECT * FROM auth_codes WHERE user_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1`).get(userId, purpose);
+  const clean = String(code || '').replace(/\D/g, '');
+  if (!row || row.expires_at < gdb.prepare(`SELECT datetime('now') t`).get().t) throw new Error('Código vencido ou inexistente. Peça um novo.');
+  if (row.attempts >= MAX_TRIES) throw new Error('Código bloqueado depois de várias tentativas. Peça um novo.');
+  const ok = clean.length === 6 && timingSafeEqual(Buffer.from(codeHash(userId, purpose, clean)), Buffer.from(row.code_hash));
+  if (!ok) {
+    gdb.prepare('UPDATE auth_codes SET attempts = attempts + 1 WHERE id = ?').run(row.id);
+    const left = MAX_TRIES - row.attempts - 1;
+    throw new Error(left > 0 ? `Código incorreto. Restam ${left} tentativa${left > 1 ? 's' : ''}.` : 'Código incorreto. Peça um novo.');
+  }
+  gdb.prepare('DELETE FROM auth_codes WHERE id = ?').run(row.id);
+}
+
+async function mailCode(to, code, what) {
+  const brand = platformName();
+  const text = `Seu código para ${what} no ${brand}: ${code}\n\nEle vale ${CODE_MINUTES} minutos. Se não foi você que pediu, ignore este e-mail: sua senha continua a mesma.`;
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#1d2327;max-width:460px">
+<p>Seu código para ${what} no <b>${brand.replace(/[<>&]/g, '')}</b>:</p>
+<p style="font-size:30px;letter-spacing:6px;font-weight:bold;margin:18px 0">${code}</p>
+<p>Ele vale ${CODE_MINUTES} minutos.</p>
+<p style="color:#666;font-size:13px">Se não foi você que pediu, ignore este e-mail: sua senha continua a mesma.</p></div>`;
+  await sendMail({ to, subject: `${code} é o seu código de verificação`, text, html });
+}
+
+export const emailCodesOn = () => mailEnabled();
+
+/** Logado: manda o código para o e-mail cadastrado, para trocar a senha. */
+export async function sendPasswordCode(userId) {
+  const u = gdb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!u?.email) throw new Error('Cadastre seu e-mail primeiro, em Configurações > Seu perfil.');
+  const code = issueCode(u.id, 'password');
+  try { await mailCode(u.email, code, 'trocar a senha'); }
+  catch (e) { gdb.prepare(`DELETE FROM auth_codes WHERE user_id = ? AND purpose = 'password'`).run(u.id); throw e; }
+  return { to: maskEmail(u.email) };
+}
+
+/** Troca a senha com o código do e-mail (logado ou pela tela "Esqueci minha senha"). */
+export function resetPasswordWithCode(userId, code, next) {
+  const u = gdb.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  if (!u || !u.active) throw new Error('Código vencido ou inexistente. Peça um novo.');
+  const err = validatePassword(next);
+  if (err) throw new Error(err);
+  checkCode(u.id, 'password', code);
+  gdb.prepare('UPDATE users SET pass_hash = ?, must_change = 0 WHERE id = ?').run(hashPassword(next), u.id);
+  gdb.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id); // derruba as sessões antigas
+  return publicUser(gdb.prepare('SELECT * FROM users WHERE id = ?').get(u.id));
+}
+
+/** "Esqueci minha senha": aceita usuário ou e-mail. Responde igual exista ou não, para não revelar contas. */
+export async function forgotPassword(login) {
+  const v = String(login || '').trim();
+  if (!v) throw new Error('Escreva seu usuário ou e-mail.');
+  const u = gdb.prepare('SELECT * FROM users WHERE (username = ? COLLATE NOCASE OR lower(email) = ?) AND active = 1').get(v, normEmail(v));
+  if (!u?.email) return { userId: null };
+  const code = issueCode(u.id, 'password');
+  try { await mailCode(u.email, code, 'criar uma senha nova'); }
+  catch (e) { gdb.prepare(`DELETE FROM auth_codes WHERE user_id = ? AND purpose = 'password'`).run(u.id); throw e; }
+  return { userId: u.id };
+}
+export function userIdForLogin(login) {
+  const v = String(login || '').trim();
+  return gdb.prepare('SELECT id FROM users WHERE (username = ? COLLATE NOCASE OR lower(email) = ?) AND active = 1').get(v, normEmail(v))?.id ?? null;
+}
+
+/** E-mail novo: manda um código para ele e só grava depois de confirmado. */
+export async function sendEmailCode(userId, email) {
+  const e = normEmail(email);
+  if (!validEmail(e)) throw new Error('Esse e-mail não parece válido.');
+  if (gdb.prepare('SELECT 1 FROM users WHERE lower(email) = ? AND id != ?').get(e, userId)) throw new Error('Esse e-mail já está em outro login.');
+  const code = issueCode(userId, `email:${e}`);
+  try { await mailCode(e, code, 'confirmar seu e-mail'); }
+  catch (err) { gdb.prepare('DELETE FROM auth_codes WHERE user_id = ? AND purpose = ?').run(userId, `email:${e}`); throw err; }
+  return { to: e };
+}
+export function confirmEmail(userId, email, code) {
+  const e = normEmail(email);
+  checkCode(userId, `email:${e}`, code);
+  gdb.prepare('UPDATE users SET email = ? WHERE id = ?').run(e, userId);
+  return publicUser(gdb.prepare('SELECT * FROM users WHERE id = ?').get(userId));
+}
+/** Sem envio de e-mail configurado, ou pelo admin: grava direto. */
+export function setEmailDirect(userId, email) {
+  const e = normEmail(email);
+  if (e && !validEmail(e)) throw new Error('Esse e-mail não parece válido.');
+  if (e && gdb.prepare('SELECT 1 FROM users WHERE lower(email) = ? AND id != ?').get(e, userId)) throw new Error('Esse e-mail já está em outro login.');
+  gdb.prepare('UPDATE users SET email = ? WHERE id = ?').run(e || null, userId);
+  return publicUser(gdb.prepare('SELECT * FROM users WHERE id = ?').get(userId));
 }
 
 // ---------------------------------------------------------------- contas
@@ -212,6 +325,8 @@ export function seedIfEmpty({ accounts = 3 } = {}) {
   const accs = listAccounts();
   const adminPass = process.env.SYNCH_ADMIN_PASSWORD && !validatePassword(process.env.SYNCH_ADMIN_PASSWORD) ? process.env.SYNCH_ADMIN_PASSWORD : randomPassword();
   createUser({ username: 'admin', name: 'Admin', password: adminPass, role: 'admin' });
+  if (adminPass === process.env.SYNCH_ADMIN_PASSWORD) gdb.prepare(`UPDATE users SET must_change = 0 WHERE username = 'admin'`).run(); // senha fixa do servidor
+  if (validEmail(process.env.SYNCH_ADMIN_EMAIL)) gdb.prepare(`UPDATE users SET email = ? WHERE username = 'admin'`).run(normEmail(process.env.SYNCH_ADMIN_EMAIL));
   created.push({ username: 'admin', password: adminPass, role: 'admin', account: 'todas' });
   accs.slice(0, accounts).forEach((a, i) => {
     const pw = randomPassword();

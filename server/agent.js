@@ -339,3 +339,51 @@ export async function draftProposal(lead, history, { company = 'Synch' } = {}) {
   const res = await generate(prompt, { responseMimeType: 'application/json', responseJsonSchema: PROPOSAL_SCHEMA, temperature: 0.4, maxOutputTokens: 4096 });
   return JSON.parse(res.text);
 }
+
+const FIRST_MESSAGE_SCHEMA = {
+  type: 'object',
+  properties: {
+    message: { type: 'string', description: 'A mensagem pronta para enviar no WhatsApp.' },
+    insight: { type: 'string', description: 'Em 1 frase, o que você entendeu da empresa e o gancho escolhido (para o vendedor, não vai para o cliente).' },
+  },
+  required: ['message', 'insight'],
+  additionalProperties: false,
+};
+
+/**
+ * Primeira mensagem de abordagem escrita pela IA, entendendo a empresa (segmento, site, Maps, Instagram,
+ * Perfil do Google) e a própria empresa/agência (informações cadastradas e cases).
+ * @param {'whatsapp'|'followup'} kind  primeira mensagem ou retomada de quem não respondeu
+ */
+export async function draftFirstMessage(lead, history, { company = 'Synch', seller = '', kind = 'whatsapp', tone = '' } = {}) {
+  const agency = businessType() === 'agencia';
+  const transcript = history.slice(-20).map((m) => `${m.direction === 'in' ? 'CLIENTE' : 'NÓS'}: ${m.text}`).join('\n');
+  const prompt = [
+    agency
+      ? `Você é ${seller || 'um consultor'}, da ${company}, agência brasileira de marketing digital (Google Maps, tráfego pago, redes sociais e sites). Escreva a mensagem de WhatsApp para abordar a empresa abaixo como possível cliente da agência.`
+      : `Você é ${seller || 'um consultor'}, da ${company}, empresa brasileira de tecnologia (sites, automações e sistemas). Escreva a mensagem de WhatsApp para abordar a empresa abaixo como possível cliente.`,
+    'Antes de escrever, entenda o negócio: o que ela vende, para quem, como o cliente dela costuma encontrar esse tipo de empresa, e o que os dados medidos mostram. Escolha UM gancho concreto e verdadeiro desses dados (ex.: posição no Google Maps, site sem medição ou sem botão de WhatsApp, Perfil do Google incompleto, Instagram desligado do site, sem site).',
+    [
+      'Regras da mensagem:',
+      '- Português do Brasil, tom de conversa entre pessoas, sem cara de anúncio nem de robô.',
+      '- Comece se apresentando em uma linha curta (nome e empresa) e cumprimentando pelo nome da empresa.',
+      '- Até 600 caracteres, em 2 a 4 parágrafos curtos. Sem listas, sem hashtags, no máximo 1 emoji.',
+      '- Cite a observação concreta e por que ela importa para ESSE tipo de negócio.',
+      '- Termine com uma pergunta simples, fácil de responder (não peça reunião logo de cara).',
+      '- Nunca invente números, resultados, preços, prazos, clientes ou fatos que não estejam nos dados. Cases só se estiverem listados, sem mudar números.',
+      '- Não coloque links.',
+      kind === 'followup' ? '- É uma RETOMADA: a empresa não respondeu à mensagem anterior. Seja breve (até 300 caracteres), traga um ângulo novo e não cobre resposta.' : null,
+      tone ? `- Pedido do vendedor sobre o tom ou o foco: ${String(tone).slice(0, 300)}` : null,
+    ].filter(Boolean).join('\n'),
+    `Informações da ${company}:\n${briefNow()}`,
+    `Empresa a ser abordada:\n${leadContext({ ...lead, ai_state: null })}`,
+    lead.notes ? `Notas do vendedor:\n${lead.notes}` : null,
+    transcript ? `Mensagens já trocadas:\n${transcript}` : null,
+  ].filter(Boolean).join('\n\n');
+  const res = await generate(prompt, { responseMimeType: 'application/json', responseJsonSchema: FIRST_MESSAGE_SCHEMA, temperature: 0.7, maxOutputTokens: 2048 });
+  if (!res.text) throw new Error('A IA não conseguiu escrever esta mensagem. Tente de novo.');
+  const out = JSON.parse(res.text);
+  const message = String(out.message || '').trim().slice(0, 1500);
+  if (!message) throw new Error('A IA devolveu uma mensagem vazia. Tente de novo.');
+  return { message, insight: String(out.insight || '').trim().slice(0, 300) };
+}

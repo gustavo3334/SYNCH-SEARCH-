@@ -22,7 +22,8 @@ export const cloudStatus = () => ({ ...status, enabled: cloudEnabled() });
 async function api(method, path, body, headers = {}) {
   const res = await fetch(`${URL_()}/storage/v1/${path}`, {
     method,
-    headers: { Authorization: `Bearer ${KEY()}`, apikey: KEY(), ...headers },
+    // Chave nova do Supabase (sb_secret_…) vai só no apikey; a antiga (service_role, JWT) vai nos dois.
+    headers: { ...(KEY().startsWith('eyJ') ? { Authorization: `Bearer ${KEY()}` } : {}), apikey: KEY(), ...headers },
     body,
     signal: AbortSignal.timeout(60_000),
   });
