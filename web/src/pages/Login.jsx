@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { LogIn, KeyRound, Mail } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { LogIn, KeyRound, Mail, UserPlus } from 'lucide-react';
 import { api } from '../api.js';
 import { useStore } from '../store.jsx';
 import BrandMark from '../components/BrandMark.jsx';
@@ -71,9 +71,54 @@ function Forgot({ onBack }) {
   );
 }
 
+function SignUp({ onBack }) {
+  const { loadMe } = useStore();
+  const [f, setF] = useState({ name: '', company: '', email: '', password: '' });
+  const [show, setShow] = useState(false);
+  const [state, setState] = useState({ busy: false, error: '' });
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const submit = async (e) => {
+    e.preventDefault();
+    setState({ busy: true, error: '' });
+    try { await api.post('/api/auth/signup', f); window.location.hash = '#/prospectar'; await loadMe(); }
+    catch (err) { setState({ busy: false, error: err.message }); }
+  };
+  return (
+    <Frame title="Criar conta" sub="Sua agência ganha um espaço só dela, com leads e WhatsApp separados.">
+      <form onSubmit={submit} className="login-form">
+        <label className="field"><span>Seu nome</span>
+          <input className="input" autoComplete="name" autoFocus minLength={2} maxLength={60} value={f.name} onChange={set('name')} required />
+        </label>
+        <label className="field"><span>Nome da agência</span>
+          <input className="input" autoComplete="organization" minLength={2} maxLength={60} value={f.company} onChange={set('company')} required />
+        </label>
+        <label className="field"><span>E-mail</span>
+          <input className="input" type="email" autoComplete="email" maxLength={120} value={f.email} onChange={set('email')} required />
+        </label>
+        <div className="field"><label className="field-label" htmlFor="su-pw">Senha</label>
+          <div className="pw-box">
+            <input id="su-pw" className="input" type={show ? 'text' : 'password'} autoComplete="new-password" minLength={8} aria-describedby="su-hint" value={f.password} onChange={set('password')} required />
+            <button type="button" aria-pressed={show} onClick={() => setShow(!show)}>{show ? 'Ocultar' : 'Mostrar'}</button>
+          </div>
+          <small id="su-hint" className="faint">Pelo menos 8 caracteres, com letras e números.</small>
+        </div>
+        {state.error && <p className="inline-err" role="alert">{state.error}</p>}
+        <button className="btn primary" disabled={state.busy}><UserPlus size={15} strokeWidth={1.75} />{state.busy ? 'Criando…' : 'Criar conta'}</button>
+        <button type="button" className="btn ghost" onClick={onBack}>Já tenho conta</button>
+      </form>
+    </Frame>
+  );
+}
+
 export default function Login() {
   const { loadMe } = useStore();
-  const [forgot, setForgot] = useState(false);
+  const [view, setView] = useState('login'); // login | forgot | signup
+  const [canSignUp, setCanSignUp] = useState(false);
+  // No link de um cliente (?c=…) não aparece: ali só entra quem já é daquela conta.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('c')) return;
+    api.get('/api/auth/options').then((o) => setCanSignUp(o.signup)).catch(() => {});
+  }, []);
   const [form, setForm] = useState({ username: '', password: '' });
   const [state, setState] = useState({ busy: false, error: '' });
   const submit = async (e) => {
@@ -82,11 +127,12 @@ export default function Login() {
     try { await api.post('/api/auth/login', form); await loadMe(); }
     catch (err) { setState({ busy: false, error: err.message }); }
   };
-  if (forgot) return <Forgot onBack={() => setForgot(false)} />;
+  if (view === 'forgot') return <Forgot onBack={() => setView('login')} />;
+  if (view === 'signup') return <SignUp onBack={() => setView('login')} />;
   return (
-    <Frame title="Entrar" sub="Use o usuário e a senha que o administrador passou para você.">
+    <Frame title="Entrar" sub="Use seu usuário ou o e-mail do seu cadastro.">
       <form onSubmit={submit} className="login-form">
-        <label className="field"><span>Usuário</span>
+        <label className="field"><span>Usuário ou e-mail</span>
           <input className="input" autoComplete="username" autoFocus value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required />
         </label>
         <label className="field"><span>Senha</span>
@@ -94,7 +140,8 @@ export default function Login() {
         </label>
         {state.error && <p className="inline-err" role="alert">{state.error}</p>}
         <button className="btn primary" disabled={state.busy}><LogIn size={15} strokeWidth={1.75} />{state.busy ? 'Entrando…' : 'Entrar'}</button>
-        <button type="button" className="btn ghost" onClick={() => setForgot(true)}>Esqueci minha senha</button>
+        <button type="button" className="btn ghost" onClick={() => setView('forgot')}>Esqueci minha senha</button>
+        {canSignUp && <div className="login-new"><span className="muted">Ainda não tem conta?</span><button type="button" className="btn" onClick={() => setView('signup')}><UserPlus size={15} strokeWidth={1.75} />Criar conta</button></div>}
       </form>
     </Frame>
   );

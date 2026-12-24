@@ -1201,3 +1201,11 @@ table.leads tbody tr[aria-selected='true'] { box-shadow: inset 3px 0 0 var(--acc
 .models-card .sp-meta b { color: var(--strong); }
 .models-card .sp-meta small { color: var(--text-3); }
 .models-card .btn { align-self: flex-start; margin: 0 6px; }
+
+/* criar conta */
+.login-new { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; padding-top: 20px; border-top: 1px solid var(--line); text-align: center; font-size: 13.5px; }
+.pw-box { position: relative; }
+.pw-box .input { width: 100%; padding-right: 84px; }
+.pw-box button { position: absolute; right: 4px; top: 4px; bottom: 4px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer; }
+.pw-box button:hover { color: var(--ink); }
+.pw-box button:focus-visible { outline: 2px solid var(--accent); }

@@ -6,7 +6,7 @@
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { gdb, DATA_DIR, isMemory, listAccounts, openTenant } from './db.js';
+import { gdb, DATA_DIR, isMemory, listAccounts, openTenant, getGlobal } from './db.js';
 import { slugify, platformName } from './brand.js';
 import { sendMail, mailEnabled } from './mailer.js';
 
@@ -251,9 +251,41 @@ export function renameAccount(id, name) {
   gdb.prepare('UPDATE accounts SET name = ? WHERE id = ?').run(n, Number(id));
 }
 
+// ---------------------------------------------------------------- cadastro pela tela de login
+// Quem se cadastra ganha uma conta própria e vazia: não enxerga leads, conversas nem WhatsApp de
+// nenhuma outra conta. O admin liga e desliga em Administração > Criar conta.
+export const signupOpen = () => getGlobal('signupOpen', true) !== false;
+
+export function signUp({ name, company, email, password }) {
+  if (!signupOpen()) throw new Error('A criação de contas está fechada. Fale com o administrador.');
+  const person = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const agency = String(company || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  const e = normEmail(email);
+  if (person.length < 2) throw new Error('Escreva seu nome.');
+  if (agency.length < 2) throw new Error('Escreva o nome da sua agência.');
+  if (!validEmail(e)) throw new Error('Esse e-mail não parece válido.');
+  const err = validatePassword(password);
+  if (err) throw new Error(err);
+  if (gdb.prepare('SELECT 1 FROM users WHERE lower(email) = ?').get(e)) throw new Error('Já existe uma conta com esse e-mail. Entre ou use "Esqueci minha senha".');
+  // A pessoa entra pelo e-mail; o usuário interno sai do começo dele.
+  const base = (e.split('@')[0].replace(/[^a-z0-9._-]/g, '') || 'usuario').slice(0, 24).padEnd(3, '0');
+  let username = base;
+  for (let i = 2; gdb.prepare('SELECT 1 FROM users WHERE username = ?').get(username); i++) username = `${base}${i}`;
+  gdb.exec('BEGIN');
+  try {
+    const acc = createAccount(agency);
+    const u = createUser({ username, name: person, password, role: 'vendedor', accountId: acc.id });
+    gdb.prepare('UPDATE users SET email = ?, must_change = 0 WHERE id = ?').run(e, u.id);
+    gdb.exec('COMMIT');
+  } catch (x) { gdb.exec('ROLLBACK'); throw x; }
+  return login(e, password);
+}
+
 // ---------------------------------------------------------------- sessões
 export function login(username, password) {
-  const u = gdb.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE').get(String(username || '').trim());
+  // Aceita usuário ou e-mail (usuário nunca tem @, então um não se confunde com o outro).
+  const v = String(username || '').trim();
+  const u = v.includes('@') ? gdb.prepare('SELECT * FROM users WHERE lower(email) = ?').get(normEmail(v)) : gdb.prepare('SELECT * FROM users WHERE username = ? COLLATE NOCASE').get(v);
   // Compara mesmo quando o usuário não existe, para não revelar quais nomes existem pelo tempo de resposta.
   const ok = verifyPassword(password, u?.pass_hash || 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86));
   if (!u || !ok || !u.active) return null;

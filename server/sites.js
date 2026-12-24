@@ -724,6 +724,7 @@ ${ribbon(opt, d)}
 <script>(()=>{const wa=${JSON.stringify(wa)};const name=${JSON.stringify(d.name)};const box=document.getElementById('days');const wd=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];const t=new Date();
 for(let i=0;i<6;i++){const x=new Date(t);x.setDate(t.getDate()+i);const l=i===0?'Hoje':i===1?'Amanhã':wd[x.getDay()];const v=l+' '+x.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});box.insertAdjacentHTML('beforeend','<label><input type="radio" name="d" value="'+v+'"'+(i===0?' checked':'')+'><span><small>'+l+'</small><b>'+String(x.getDate()).padStart(2,'0')+'</b></span></label>');}
 document.querySelectorAll('[data-pick]').forEach(a=>a.addEventListener('click',()=>{const r=[...document.querySelectorAll('input[name=s]')].find(i=>i.value===a.dataset.pick);if(r)r.checked=true;}));
+const fab=document.querySelector('.fab');if(fab&&'IntersectionObserver' in window)new IntersectionObserver(([e])=>{fab.style.visibility=e.isIntersecting?'hidden':'';}).observe(document.getElementById('agendar'));
 const go=document.getElementById('go');if(go)go.addEventListener('click',()=>{const v=n=>(document.querySelector('input[name='+n+']:checked')||{}).value||'';const nm=document.getElementById('nm').value.trim();
 window.open(wa+'?text='+encodeURIComponent('Olá, '+name+'! Quero agendar:\\n• '+v('s')+'\\n• '+v('d')+', '+v('p').toLowerCase()+(nm?'\\n\\nMeu nome é '+nm+'.':'')),'_blank');});})();</script>`;
   const css = `:root{--ink:#0e0c0b;--ink2:#171412;--bone:#efe7da;--mute:#a39a8e;--brass:${brass};--line:#ffffff17;--paper:#f4efe7;--pink:#2a2420}

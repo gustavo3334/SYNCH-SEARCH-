@@ -92,6 +92,11 @@ export default function Admin() {
               </section>
 
               <section className="card-box">
+                <header><h2>Criar conta pela tela de login</h2><p>Quem se cadastra ganha uma conta própria e vazia, sem acesso às outras. As contas novas aparecem aqui em cima e você pode desativar qualquer uma. As chaves do Google e da IA são as mesmas para todas.</p></header>
+                <div className="content"><div><button className="btn" onClick={() => run(() => api.put('/api/admin/platform', { signupOpen: !data.signupOpen }), data.signupOpen ? 'Cadastro fechado. O botão sumiu da tela de login.' : 'Cadastro aberto.')}>{data.signupOpen ? 'Fechar cadastro' : 'Abrir cadastro'}</button> <span className="muted">{data.signupOpen ? 'Aberto: qualquer pessoa com o link pode criar conta.' : 'Fechado: só você cria contas.'}</span></div></div>
+              </section>
+
+              <section className="card-box">
                 <header><h2>Novo login</h2><p>Vendedor entra só na conta escolhida. Admin vê e configura todas.</p></header>
                 <div className="content">
                   <form className="grid4" onSubmit={addUser}>

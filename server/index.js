@@ -74,10 +74,25 @@ app.post('/api/auth/login', (req, res) => {
   const wait = auth.loginBlocked(ip);
   if (wait) return bad(res, `Muitas tentativas. Tente de novo em ${wait} s.`, 429);
   const r = auth.login(req.body?.username, req.body?.password);
-  if (!r) { auth.loginFailed(ip); return bad(res, 'Usuário ou senha incorretos.', 401); }
+  if (!r) { auth.loginFailed(ip); return bad(res, 'Usuário, e-mail ou senha incorretos.', 401); }
   auth.loginOk(ip);
   res.set('Set-Cookie', auth.sessionCookie(r.token, { secure: req.secure }));
   res.json({ ok: true, user: r.user });
+});
+
+// Criar conta pela tela de login: aberta, com limite por hora. O admin pode fechar.
+const signupHits = new Map();
+app.get('/api/auth/options', (req, res) => res.json({ signup: auth.signupOpen() }));
+app.post('/api/auth/signup', (req, res) => {
+  const ip = ipOf(req);
+  const recent = (signupHits.get(ip) || []).filter((t) => Date.now() - t < 3600e3);
+  if (recent.length >= 20) return bad(res, 'Muitas contas criadas agora há pouco. Tente de novo mais tarde.', 429);
+  try {
+    const r = auth.signUp(req.body || {});
+    signupHits.set(ip, [...recent, Date.now()]);
+    res.set('Set-Cookie', auth.sessionCookie(r.token, { secure: req.secure }));
+    res.json({ ok: true, user: r.user });
+  } catch (e) { bad(res, e.message); }
 });
 
 app.post('/api/auth/logout', (req, res) => {
@@ -224,7 +239,7 @@ app.get('/api/admin/overview', adminOnly, (req, res) => {
     won: db.prepare(`SELECT COUNT(*) n FROM businesses WHERE status = 'ganho'`).get().n,
     contactedToday: db.prepare(`SELECT COUNT(*) n FROM send_log WHERE kind = 'first' AND date(at, 'localtime') = date('now', 'localtime')`).get().n,
   })));
-  res.json({ accounts, admins: users.filter((u) => u.role === 'admin'), platformName: platformName(), showBy: showBy(), fonts: FONTS.map(({ id, label }) => ({ id, label })) });
+  res.json({ accounts, admins: users.filter((u) => u.role === 'admin'), platformName: platformName(), showBy: showBy(), signupOpen: auth.signupOpen(), fonts: FONTS.map(({ id, label }) => ({ id, label })) });
 });
 app.post('/api/admin/accounts', adminOnly, (req, res) => { try { res.json(auth.createAccount(req.body?.name)); } catch (e) { bad(res, e.message); } });
 app.patch('/api/admin/accounts/:id', adminOnly, (req, res) => {
@@ -254,6 +269,7 @@ app.post('/api/admin/accounts/:id/logo', adminOnly, (req, res) => {
 app.put('/api/admin/platform', adminOnly, (req, res) => {
   if (req.body?.name !== undefined) setGlobal('platformName', String(req.body.name || '').trim().slice(0, 40));
   if (typeof req.body?.showBy === 'boolean') setGlobal('platformShowBy', req.body.showBy);
+  if (typeof req.body?.signupOpen === 'boolean') setGlobal('signupOpen', req.body.signupOpen);
   res.json({ platformName: platformName(), showBy: showBy() });
 });
 app.post('/api/admin/users', adminOnly, (req, res) => { try { res.json(auth.createUser(req.body || {})); } catch (e) { bad(res, e.message); } });
