@@ -6,7 +6,7 @@ import { contrastRatio, onAccentFor } from '../format.js';
 import BrandMark from './BrandMark.jsx';
 
 const RADIUS = [{ id: 'reto', label: 'Retos' }, { id: 'padrao', label: 'Padrão' }, { id: 'arredondado', label: 'Arredondados' }];
-const DEFAULT_ACCENT = { escuro: '#4fb7be', claro: '#0e6b73' };
+const DEFAULT_ACCENT = { escuro: '#7c5cff', claro: '#5b3df5' };
 const LOCAL_FONTS = ['Fira Sans', 'Inter'];
 const fontVar = (f) => (f === 'Fira Sans' ? "'Fira Sans'" : f === 'Inter' ? "'Inter Variable'" : `'${f}'`);
 

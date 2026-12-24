@@ -17,6 +17,7 @@ import { rfbStatus, startRfbImport, cancelRfbImport, latestMonth, UFS } from './
 import { bus, waStatus, connectWhatsApp, disconnectWhatsApp, hasSession, migrateLegacyWaAuth } from './whatsapp.js';
 import { aiReady, testGeminiKey, DEFAULT_BRIEF, defaultBriefFor, aiModel, probeModels, LOSS_REASONS, LOSS_REASON_IDS, draftProposal, draftFirstMessage, friendlyError } from './agent.js';
 import { suggestCities, warmCities } from './cities.js';
+import { TEMPLATES, templatesFor, photosFor, googlePhotoUri, siteData, renderSite, isTemplate } from './sites.js';
 import { aiInfo, sendFromApp, setAi, listMessages, aiSummary, answerAll, ignoredNumbers, sweepSilent } from './conversations.js';
 import * as auth from './auth.js';
 import { addDnc, removeDnc, listDnc } from './dnc.js';
@@ -38,12 +39,12 @@ import { startCloudSync, cloudStatus } from './cloud.js';
 import { listAutoSearches, createAutoSearch, updateAutoSearch, deleteAutoSearch, runAutoSearch, runDueAutoSearches, collectAutoResults } from './autosearch.js';
 import { addAlert } from './alerts.js';
 import { classifyPhone } from './scoring.js';
-import { brandFor, brandBySlug, updateBrand, setLogo, logoOf, setSlug, ensureSlugs, migrateDesign, platformName, showBy, companyName, FONTS, contrast } from './brand.js';
+import { brandFor, brandBySlug, updateBrand, setLogo, logoOf, setSlug, ensureSlugs, migrateDesign, migrateDesignV3, platformName, showBy, companyName, FONTS, contrast } from './brand.js';
 
 // ---------- primeiro uso / migração da versão de conta única ----------
 auth.seedIfEmpty({ accounts: 3 });
 ensureSlugs();
-migrateDesign();
+migrateDesign(); migrateDesignV3();
 {
   const first = listAccounts()[0];
   if (first) {
@@ -720,6 +721,67 @@ app.post('/api/leads/:id/dnc', (req, res) => {
   res.json({ lead: rowToLead(db.prepare('SELECT * FROM businesses WHERE id = ?').get(row.id)) });
 });
 
+// ---------- modelos de site para a empresa do lead ----------
+const parseJson = (s, d = null) => { try { return JSON.parse(s || 'null') ?? d; } catch { return d; } };
+const siteMessage = (row, url, req) => {
+  const seller = who(req) || '';
+  const company = companyName();
+  return `Oi, ${row.name}! Tudo bem? ${seller ? `Aqui é ${seller.split(' ')[0]}, da ${company}. ` : `Aqui é da ${company}. `}Montei uma prévia de como poderia ficar o novo site de vocês, já com o nome e o WhatsApp da ${row.name}:\n${url}\n\nDá uma olhada e me diz o que achou?`;
+};
+app.get('/api/leads/:id/sites', (req, res) => {
+  const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(req.params.id));
+  if (!row) return bad(res, 'Lead não encontrado.', 404);
+  const t = templatesFor(row.niche);
+  const site = parseJson(row.site);
+  const link = site ? linkFor('site', row.id) : null;
+  res.json({ ...t, nicheLabel: NICHE_BY_ID[row.niche]?.label || row.category || '', palette: siteData(row).pal, current: site ? { ...site, url: link.url, path: link.path } : null });
+});
+app.get('/api/leads/:id/site-preview/:tpl', async (req, res) => {
+  const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(req.params.id));
+  if (!row || !isTemplate(req.params.tpl)) return res.status(404).send('Modelo não encontrado.');
+  const photos = await photosFor(row).catch(() => []);
+  const data = siteData(row, { accent: req.query.accent, photos, photoBase: `/api/leads/${row.id}/site` });
+  res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, max-age=60' });
+  res.send(renderSite(req.params.tpl, data, { preview: false }));
+});
+app.get('/api/leads/:id/site/foto/:i', async (req, res) => {
+  const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(req.params.id));
+  if (!row) return res.status(404).end();
+  const p = (await photosFor(row).catch(() => ({ own: [] }))).own[Number(req.params.i)];
+  const uri = p?.google ? await googlePhotoUri(p.google).catch(() => null) : p?.url;
+  return uri ? res.redirect(302, uri) : res.status(404).end();
+});
+app.post('/api/leads/:id/site', (req, res) => {
+  const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(req.params.id));
+  if (!row) return bad(res, 'Lead não encontrado.', 404);
+  const tpl = String(req.body?.template || '');
+  if (!isTemplate(tpl)) return bad(res, 'Escolha um modelo.');
+  const accent = /^#[0-9a-f]{6}$/i.test(req.body?.accent || '') ? req.body.accent.toLowerCase() : null;
+  const site = { template: tpl, accent, at: new Date().toISOString(), by: who(req) || null };
+  db.prepare(`UPDATE businesses SET site = ?, updated_at = datetime('now') WHERE id = ?`).run(JSON.stringify(site), row.id);
+  const link = linkFor('site', row.id);
+  if (!link.url) return bad(res, 'Não consegui descobrir o endereço público do sistema. Abra o sistema pelo link do servidor e tente de novo.');
+  const name = TEMPLATES.find((t) => t.id === tpl)?.name || tpl;
+  db.prepare('INSERT INTO events(business_id, who, type, detail) VALUES(?,?,?,?)').run(row.id, who(req), 'site', `site criado no modelo ${name}`);
+  const message = siteMessage(row, link.url, req);
+  const ph = classifyPhone(row.phone);
+  res.json({ ok: true, site, url: link.url, path: link.path, message, waUrl: ph.kind === 'mobile' ? `https://wa.me/${ph.digits}?text=${encodeURIComponent(message)}` : null });
+});
+
+// Biblioteca: ver os modelos de qualquer segmento com uma empresa de exemplo.
+app.get('/api/site-samples/:niche/:tpl', async (req, res) => {
+  const n = NICHE_BY_ID[req.params.niche];
+  if (!n || !isTemplate(req.params.tpl)) return res.status(404).send('Modelo não encontrado.');
+  const name = String(req.query.name || '').trim().slice(0, 60) || 'Sua Empresa';
+  const row = { id: 0, name, niche: n.id, phone: '(71) 99999-0000', neighborhood: 'Centro', city: String(req.query.city || '').slice(0, 60) || 'Sua cidade', address: 'Rua Exemplo, 100 - Centro' };
+  const photos = await photosFor({ ...row, id: `amostra-${n.id}` }).catch(() => []);
+  res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, max-age=300' });
+  res.send(renderSite(req.params.tpl, siteData(row, { accent: req.query.accent, photos }), { preview: false }));
+});
+app.get('/api/site-samples', (req, res) => {
+  res.json({ templates: TEMPLATES, niches: NICHES.map((n) => ({ id: n.id, label: n.label, group: n.group, recommended: templatesFor(n.id).recommended })) });
+});
+
 // ---------- sugestões de cidade ----------
 app.get('/api/cities', async (req, res) => {
   try { res.json({ cities: await suggestCities(String(req.query.q || '').slice(0, 60), { uf: req.query.uf || null }) }); }
@@ -879,6 +941,41 @@ app.get('/api/export.csv', (req, res) => {
 
 // ---------- páginas públicas (sem login) ----------
 // Raio-X digital: o lead abre pelo link; o vendedor é avisado na hora.
+// Site público da empresa (prévia para mandar ao cliente).
+const siteRow = (token) => {
+  const link = gdb.prepare(`SELECT account_id, ref_id FROM public_links WHERE token = ? AND kind = 'site'`).get(String(token));
+  return link || null;
+};
+app.get('/s/:token', (req, res) => {
+  const link = siteRow(req.params.token);
+  if (!link) return res.status(404).send('Página não encontrada.');
+  withAccount(link.account_id, async () => {
+    const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(link.ref_id);
+    const site = row && !row.dnc ? parseJson(row.site) : null;
+    if (!site) { res.status(404).send('Página não disponível.'); return; }
+    const photos = await photosFor(row).catch(() => []);
+    const data = siteData(row, { accent: site.accent, photos, photoBase: `/s/${req.params.token}` });
+    const me = waStatus().me;
+    res.set({ 'Content-Type': 'text/html; charset=utf-8', 'X-Robots-Tag': 'noindex', 'Cache-Control': 'no-store' });
+    res.send(renderSite(site.template, data, { preview: true, agency: companyName(link.account_id), agencyPhone: me ? me.split('@')[0].split(':')[0] : null }));
+    if (req.query.preview === '1') return;
+    if (!db.prepare(`SELECT 1 FROM events WHERE business_id = ? AND type = 'site_aberto' AND at >= datetime('now', '-6 hours')`).get(row.id)) {
+      db.prepare('INSERT INTO events(business_id, who, type, detail) VALUES(?,?,?,?)').run(row.id, 'Cliente', 'site_aberto', 'abriu a prévia do site');
+      addAlert({ kind: 'site_aberto', key: `site:${row.id}:${new Date().toISOString().slice(0, 13)}`, businessId: row.id, title: `${row.name} abriu a prévia do site`, detail: 'Bom momento para chamar: o interesse está quente.' });
+    }
+  });
+});
+app.get('/s/:token/foto/:i', (req, res) => {
+  const link = siteRow(req.params.token);
+  if (!link) return res.status(404).end();
+  withAccount(link.account_id, async () => {
+    const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(link.ref_id);
+    const p = row ? (await photosFor(row).catch(() => ({ own: [] }))).own[Number(req.params.i)] : null;
+    const uri = p?.google ? await googlePhotoUri(p.google).catch(() => null) : p?.url;
+    if (uri) res.redirect(302, uri); else res.status(404).end();
+  });
+});
+
 app.get('/r/:token', (req, res) => {
   const link = gdb.prepare(`SELECT account_id, ref_id FROM public_links WHERE token = ? AND kind = 'raiox'`).get(String(req.params.token));
   if (!link) return res.status(404).send('Raio-X não encontrado.');

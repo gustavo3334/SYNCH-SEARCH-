@@ -22,7 +22,7 @@ export function linkToken(kind, businessId) {
   gdb.prepare('INSERT INTO public_links(token, account_id, kind, ref_id) VALUES(?,?,?,?)').run(token, acc, kind, businessId);
   return token;
 }
-const PATHS = { raiox: 'r', report: 'relatorio' };
+const PATHS = { raiox: 'r', report: 'relatorio', site: 's' };
 export function linkFor(kind, businessId) {
   const path = `/${PATHS[kind]}/${linkToken(kind, businessId)}`;
   const base = publicBase();

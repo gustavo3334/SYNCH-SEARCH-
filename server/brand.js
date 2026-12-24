@@ -79,7 +79,7 @@ function companyOf(accountId) {
 export function brandFor(accountId) {
   const acc = accountId != null ? gdb.prepare('SELECT id, name, slug, brand FROM accounts WHERE id = ?').get(accountId) : null;
   const platform = platformName();
-  if (!acc) return { accountId: null, name: platform, slug: null, platform, showBy: showBy(), ...DEFAULT_BRAND, accent: defaultAccent(DEFAULT_BRAND.theme), onAccent: '#0b1213', logoUrl: null, fontCss: null, isDefault: true };
+  if (!acc) return { accountId: null, name: platform, slug: null, platform, showBy: showBy(), ...DEFAULT_BRAND, accent: defaultAccent(DEFAULT_BRAND.theme), onAccent: '#ffffff', logoUrl: null, fontCss: null, isDefault: true };
   let b = {};
   try { b = { ...DEFAULT_BRAND, ...JSON.parse(acc.brand || '{}') }; } catch { b = { ...DEFAULT_BRAND }; }
   const bg = b.theme === 'claro' ? '#f2f3ef' : '#191b1e';
@@ -110,7 +110,7 @@ export function brandBySlug(slug) {
 }
 
 /** Cor principal de fábrica, quando o cliente ainda não escolheu a dele: azul-petróleo. */
-export function defaultAccent(theme) { return theme === 'claro' ? '#0e6b73' : '#4fb7be'; }
+export function defaultAccent(theme) { return theme === 'claro' ? '#5b3df5' : '#7c5cff'; }
 
 /** Uma vez: contas que estavam na fonte padrão antiga (Inter) passam para a nova padrão. */
 export function migrateDesign() {
@@ -123,6 +123,19 @@ export function migrateDesign() {
     gdb.prepare('UPDATE accounts SET brand = ? WHERE id = ?').run(JSON.stringify(b), acc.id);
   }
   setGlobal('designV2', true);
+}
+/** Visual vibrante: quem estava na cor de fábrica antiga (azul-petróleo) passa para a nova. */
+export function migrateDesignV3() {
+  if (getGlobal('designV3', false)) return;
+  for (const acc of gdb.prepare('SELECT id, brand FROM accounts').all()) {
+    let b = {};
+    try { b = JSON.parse(acc.brand || '{}'); } catch { b = {}; }
+    if (['#4fb7be', '#0e6b73'].includes(String(b.accent || '').toLowerCase())) {
+      b.accent = null;
+      gdb.prepare('UPDATE accounts SET brand = ? WHERE id = ?').run(JSON.stringify(b), acc.id);
+    }
+  }
+  setGlobal('designV3', true);
 }
 
 export function updateBrand(accountId, patch = {}) {

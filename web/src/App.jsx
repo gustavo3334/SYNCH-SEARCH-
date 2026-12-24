@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, ListChecks, KanbanSquare, Gauge, Settings as SettingsIcon, BarChart3, Bell, CalendarDays, Shield, LogOut, Building2 } from 'lucide-react';
+import { Search, Globe, ListChecks, KanbanSquare, Gauge, Settings as SettingsIcon, BarChart3, Bell, CalendarDays, Shield, LogOut, Building2 } from 'lucide-react';
 import { StoreProvider, useStore, useHashRoute } from './store.jsx';
 import { api } from './api.js';
 import { initials } from './format.js';
@@ -12,6 +12,7 @@ import Results from './pages/Results.jsx';
 import Alerts from './pages/Alerts.jsx';
 import Agenda from './pages/Agenda.jsx';
 import Admin from './pages/Admin.jsx';
+import SiteModels from './pages/SiteModels.jsx';
 import Login, { ChangePassword } from './pages/Login.jsx';
 import BrandMark from './components/BrandMark.jsx';
 
@@ -25,6 +26,7 @@ const NAV = [
   { group: 'Vender', items: [
     { id: 'prospectar', label: 'Prospectar', icon: Search },
     { id: 'pipeline', label: 'Pipeline', icon: KanbanSquare },
+    { id: 'modelos', label: 'Modelos de site', icon: Globe },
   ] },
   { group: 'Entender', items: [
     { id: 'resultados', label: 'Resultados', icon: BarChart3 },
@@ -106,7 +108,7 @@ function Shell() {
     return () => { alive = false; clearInterval(t); window.removeEventListener('synch:queue', load); };
   }, [seller, me?.account?.id]);
 
-  const Page = { prospectar: Prospect, fila: Queue, pipeline: Pipeline, agenda: Agenda, alertas: Alerts, resultados: Results, pontuacao: Model, configuracoes: Settings, admin: isAdmin ? Admin : Queue }[route] || Queue;
+  const Page = { prospectar: Prospect, modelos: SiteModels, fila: Queue, pipeline: Pipeline, agenda: Agenda, alertas: Alerts, resultados: Results, pontuacao: Model, configuracoes: Settings, admin: isAdmin ? Admin : Queue }[route] || Queue;
   return (
     <div className="app">
       <Sidebar route={route} queueCount={queueCount} />

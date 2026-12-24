@@ -278,6 +278,7 @@ const TENANT_COLUMNS = {
   gbp: 'TEXT',                    // resumo do Perfil do Google (JSON)
   maps_rank: 'TEXT',              // posição no Google Maps contra os concorrentes (JSON)
   raiox: 'TEXT',                  // último Raio-X digital gerado (JSON)
+  site: 'TEXT',                   // modelo de site escolhido para a empresa (JSON)
 };
 
 function ensureColumns(conn, table, cols) {

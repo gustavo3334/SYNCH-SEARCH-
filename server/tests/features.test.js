@@ -245,7 +245,7 @@ test('white label: endereço por conta, marca, contraste automático e logo segu
   const [a1, a2] = listAccounts();
   assert.ok(a1.slug && a2.slug && a1.slug !== a2.slug);
   // escuro padrão: ação branca com texto preto
-  assert.equal(brandFor(a1.id).accent, '#4fb7be', 'cor de fábrica: azul-petróleo');
+  assert.equal(brandFor(a1.id).accent, '#7c5cff', 'cor de fábrica: violeta');
   assert.equal(brandFor(a1.id).onAccent, '#000000');
   // cliente com marca clara e cor azul-escura: texto da ação vira branco
   const b = updateBrand(a2.id, { theme: 'claro', accent: '#1a3cff', font: 'Manrope', radius: 'arredondado' });

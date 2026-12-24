@@ -39,6 +39,7 @@ export function rowToLead(r) {
     rating: r.rating,
     reviews: r.reviews,
     photos: r.photos,
+    site: parse(r.site, null),
     hasHours: Boolean(r.has_hours),
     businessStatus: r.business_status,
     mapsUrl: r.maps_url,

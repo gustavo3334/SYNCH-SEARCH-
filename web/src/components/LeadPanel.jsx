@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Mail, Search, ChevronUp, ChevronDown, X, MapPin, ExternalLink, Globe, MessageCircle, Phone, RefreshCw, AlertTriangle, CheckCircle2, XCircle, Info, Clock, Copy, Ban,
+  Mail, Search, Sparkles, ChevronUp, ChevronDown, X, MapPin, ExternalLink, Globe, MessageCircle, Phone, RefreshCw, AlertTriangle, CheckCircle2, XCircle, Info, Clock, Copy, Ban,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useStore } from '../store.jsx';
 import AiChat, { Switch } from './AiChat.jsx';
 import { AiSummary, Meeting, SiteAndProposal, Tasks } from './SalesTools.jsx';
 import Marketing from './Marketing.jsx';
+import SitePicker from './SitePicker.jsx';
 import { TEMP_LABEL, painClass, fmtInt, fmtRating, fmtMoney, phoneDisplay, relTime, avatarColor, initials } from '../format.js';
 
 /**
@@ -178,6 +179,8 @@ function Approach({ lead, onAction, onSent }) {
 }
 
 export default function LeadPanel({ leadId, onClose, onChanged, docked = false, onStep, position }) {
+  const [sites, setSites] = useState(false);
+  useEffect(() => { setSites(false); }, [leadId]);
   const { meta, toast } = useStore();
   const [lead, setLead] = useState(null);
   const [error, setError] = useState('');
@@ -259,6 +262,14 @@ export default function LeadPanel({ leadId, onClose, onChanged, docked = false, 
           </div>
 
           <div className="panel-body">
+            <div className="site-cta">
+              <div>
+                <b>{l.site ? 'Site montado para esta empresa' : `Mostre o novo site da ${l.name}`}</b>
+                <span>{l.site ? 'Troque o modelo ou mande o link de novo.' : 'Modelos prontos com o nome, as cores e o WhatsApp da empresa.'}</span>
+              </div>
+              <button className="btn primary sp-glow" onClick={() => setSites(true)}><Sparkles size={15} strokeWidth={2} />{l.site ? 'Ver o site' : 'Montar site'}</button>
+            </div>
+            {sites && <SitePicker lead={l} onClose={() => setSites(false)} onDone={() => load(l.id)} />}
             <div className="section">
               <div className="scorecard">
                 <div className={`scorebig ${l.temperature}`}>{l.score}</div>
