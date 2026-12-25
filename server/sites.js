@@ -10,6 +10,7 @@ import { classifyPhone } from './scoring.js';
 import { contentFor } from './site-content.js';
 import { cacheGet, cacheSet } from './db.js';
 import { currentAccount } from './tenant.js';
+import { stockPhotos } from './site-photos.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const hex = (h) => /^#[0-9a-f]{6}$/i.test(String(h || '')) ? String(h).toLowerCase() : null;
@@ -44,11 +45,7 @@ export function templatesFor(nicheId) {
 
 // ---------------------------------------------------------------- fotos
 // Fotos por assunto: cada busca (capa, cada categoria, cada item do cardápio) tem a sua lista.
-// Ordem de preferência: fotos da própria empresa no Google; Pexels (com PEXELS_API_KEY);
-// fotos CC0 do rawpixel (via Openverse, sem chave); outras fotos com licença comercial.
-const UA = 'SynchSearch/1.0 (prospeccao)';
-const BAD_TITLE = /png|clip ?art|illustration|sticker|vector|vintage|drawing|mockup|logo|icon|template|psd|transparent|kitchen,|geograph/i;
-
+// Ordem de preferência: fotos da própria empresa no Google; depois as escolhidas em site-photos.js.
 async function googlePhotos(row) {
   const key = getSetting('googleKey', '');
   if (!key || !row.google_id) return [];
@@ -60,45 +57,6 @@ async function googlePhotos(row) {
   return (j.photos || []).slice(0, 8).map((p) => ({ google: p.name, own: true, credit: (p.authorAttributions || []).map((a) => a.displayName).filter(Boolean).join(', ') || 'Google' }));
 }
 
-async function pexels(q) {
-  const key = process.env.PEXELS_API_KEY;
-  if (!key) return null;
-  try {
-    const res = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(q)}&per_page=10&orientation=landscape`, { headers: { Authorization: key, 'User-Agent': UA }, signal: AbortSignal.timeout(10000) });
-    if (!res.ok) return null;
-    return ((await res.json()).photos || []).map((p) => ({ url: p.src?.large || p.src?.large2x, credit: `Foto de ${p.photographer} no Pexels`, link: p.url, pexels: true })).filter((p) => p.url);
-  } catch { return null; }
-}
-
-// O Openverse sem cadastro aceita poucas buscas por minuto: uma de cada vez, com intervalo.
-let ovChain = Promise.resolve();
-const ovWait = () => { const p = ovChain.then(() => new Promise((r) => setTimeout(r, 3500))); ovChain = p; return p; };
-async function openverse(q, extra) {
-  await ovWait();
-  const url = `https://api.openverse.org/v1/images/?format=json&q=${encodeURIComponent(q)}&category=photograph&page_size=20&mature=false${extra}`;
-  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
-  if (!res.ok) throw new Error(`Openverse ${res.status}`);
-  return ((await res.json()).results || [])
-    .filter((r) => /^https:\/\//.test(r.url || '') && !BAD_TITLE.test(r.title || '') && (r.width || 1) >= (r.height || 1) * 0.9)
-    .map((r) => ({ url: r.url, credit: `${r.title ? `“${String(r.title).slice(0, 50)}”` : 'Foto'}${r.creator ? ` por ${String(r.creator).slice(0, 40)}` : ''} (${String(r.license || '').toUpperCase()} ${r.license_version || ''})`.trim(), link: r.foreign_landing_url || null, cc0: r.license === 'cc0' }));
-}
-
-/** Lista de fotos de um assunto, guardada por 14 dias (falhas: tenta de novo em 30 min). */
-async function stock(q) {
-  const ck = `photos:${q}`;
-  const hit = cacheGet(ck, 14 * 86_400_000);
-  if (hit && (hit.list.length || cacheGet(ck, 1_800_000))) return hit.list;
-  let list = await pexels(q);
-  if (!list) {
-    try {
-      list = await openverse(q, '&source=rawpixel');
-      if (list.length < 4) list = [...list, ...(await openverse(q, '&license_type=commercial,modification&aspect_ratio=wide'))];
-    } catch { list = []; }
-  }
-  cacheSet(ck, { list });
-  return list;
-}
-
 /** Assuntos de foto de um segmento: capa, sobre, categorias e itens do cardápio. */
 export function photoQueries(nicheId) {
   const n = NICHE_BY_ID[nicheId];
@@ -106,18 +64,21 @@ export function photoQueries(nicheId) {
   return [...new Set([...c.queries, ...c.services.map((s) => s[2]).filter(Boolean), ...(c.menu || []).map((m) => m.q)])].slice(0, 8);
 }
 
-/** Fotos para o site do lead: { own: fotos da empresa, pools: { assunto: [fotos] } }. */
-export async function photosFor(row) {
-  const ck = `sitephotos3:${currentAccount()}:${row.id}:${row.niche}`;
+/** Fotos da própria empresa no Google: guardadas por 7 dias e pedidas uma vez só, mesmo com várias prévias abrindo juntas. */
+const ownPending = new Map();
+async function ownPhotos(row) {
+  if (!row.google_id || !getSetting('googleKey', '')) return [];
+  const ck = `ownphotos:${currentAccount()}:${row.id}`;
   const hit = cacheGet(ck, 7 * 86_400_000);
-  if (hit && Object.values(hit.pools).some((l) => l.length)) return hit;
-  let own = [];
-  try { own = await googlePhotos(row); } catch { own = []; }
-  const pools = {};
-  for (const q of photoQueries(row.niche)) pools[q] = await stock(q);
-  const out = { own, pools };
-  cacheSet(ck, out);
-  return out;
+  if (hit) return hit;
+  if (!ownPending.has(ck)) ownPending.set(ck, googlePhotos(row).then((l) => { cacheSet(ck, l); return l; }).catch(() => []).finally(() => ownPending.delete(ck)));
+  // A prévia não fica presa: se o Google demorar, abre com as fotos do segmento.
+  return Promise.race([ownPending.get(ck), new Promise((r) => setTimeout(() => r([]), 2500))]);
+}
+
+/** Fotos para o site do lead: { own: fotos da empresa, pools: { assunto: [fotos] } }. As do segmento já vêm no sistema. */
+export async function photosFor(row) {
+  return { own: await ownPhotos(row), pools: Object.fromEntries(photoQueries(row.niche).map((q) => [q, stockPhotos(q)])) };
 }
 
 /** Endereço público de uma foto do Google (a chave fica no servidor). */
@@ -773,8 +734,16 @@ ${RIBBON_CSS}`;
 }
 
 // ---------------------------------------------------------------- página
+/** Miniatura: mesmas fotos em tamanho pequeno e sem o mapa, para várias prévias abrirem juntas. */
+export const asThumb = (html) => html.replace(/([?&]|&amp;)w=1[06]00/g, '$1w=640').replace(/<iframe[^>]*><\/iframe>/g, '');
+
 /** HTML completo do site. opt.preview mostra a faixa "Prévia… Quero este site". */
 export function renderSite(tpl, d, opt = {}) {
+  // A capa fica em alta; as outras fotos aparecem menores e podem vir mais leves.
+  let first = true;
+  return buildSite(tpl, d, opt).replace(/([?&]|&amp;)w=1600/g, (m, a) => { if (first) { first = false; return m; } return `${a}w=1000`; });
+}
+function buildSite(tpl, d, opt) {
   const id = TPL[tpl] ? tpl : 'classico';
   if (id === 'cardapio') return cardapio(d, opt);
   if (id === 'agenda') return agenda(d, opt);

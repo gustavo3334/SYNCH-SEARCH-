@@ -17,7 +17,7 @@ import { rfbStatus, startRfbImport, cancelRfbImport, latestMonth, UFS } from './
 import { bus, waStatus, connectWhatsApp, disconnectWhatsApp, hasSession, migrateLegacyWaAuth } from './whatsapp.js';
 import { aiReady, testGeminiKey, DEFAULT_BRIEF, defaultBriefFor, aiModel, probeModels, LOSS_REASONS, LOSS_REASON_IDS, draftProposal, draftFirstMessage, friendlyError } from './agent.js';
 import { suggestCities, warmCities } from './cities.js';
-import { TEMPLATES, templatesFor, photosFor, googlePhotoUri, siteData, renderSite, isTemplate } from './sites.js';
+import { TEMPLATES, templatesFor, photosFor, googlePhotoUri, siteData, renderSite, isTemplate, asThumb } from './sites.js';
 import { aiInfo, sendFromApp, setAi, listMessages, aiSummary, answerAll, ignoredNumbers, sweepSilent } from './conversations.js';
 import * as auth from './auth.js';
 import { addDnc, removeDnc, listDnc } from './dnc.js';
@@ -761,7 +761,8 @@ app.get('/api/leads/:id/site-preview/:tpl', async (req, res) => {
   const photos = await photosFor(row).catch(() => []);
   const data = siteData(row, { accent: req.query.accent, photos, photoBase: `/api/leads/${row.id}/site` });
   res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, max-age=60' });
-  res.send(renderSite(req.params.tpl, data, { preview: false }));
+  const html = renderSite(req.params.tpl, data, { preview: false });
+  res.send(req.query.thumb ? asThumb(html) : html);
 });
 app.get('/api/leads/:id/site/foto/:i', async (req, res) => {
   const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(Number(req.params.id));
@@ -795,7 +796,8 @@ app.get('/api/site-samples/:niche/:tpl', async (req, res) => {
   const row = { id: 0, name, niche: n.id, phone: '(71) 99999-0000', neighborhood: 'Centro', city: String(req.query.city || '').slice(0, 60) || 'Sua cidade', address: 'Rua Exemplo, 100 - Centro' };
   const photos = await photosFor({ ...row, id: `amostra-${n.id}` }).catch(() => []);
   res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, max-age=300' });
-  res.send(renderSite(req.params.tpl, siteData(row, { accent: req.query.accent, photos }), { preview: false }));
+  const html = renderSite(req.params.tpl, siteData(row, { accent: req.query.accent, photos }), { preview: false });
+  res.send(req.query.thumb ? asThumb(html) : html);
 });
 app.get('/api/site-samples', (req, res) => {
   res.json({ templates: TEMPLATES, niches: NICHES.map((n) => ({ id: n.id, label: n.label, group: n.group, recommended: templatesFor(n.id).recommended })) });

@@ -19,7 +19,7 @@ export function Thumb({ src, title, width = 1280 }) {
   useEffect(() => { setLoaded(false); }, [src]);
   return (
     <div ref={box} className={`sp-thumb${loaded ? ' on' : ''}`}>
-      <iframe src={src} title={title} loading="lazy" tabIndex={-1} aria-hidden="true" onLoad={() => setLoaded(true)}
+      <iframe src={`${src}${src.includes('?') ? '&' : '?'}thumb=1`} title={title} loading="lazy" tabIndex={-1} aria-hidden="true" onLoad={() => setLoaded(true)}
         style={{ width, height: Math.round(width * 0.68), transform: `scale(${scale})` }} />
       {!loaded && <span className="sp-load">Montando a prévia…</span>}
     </div>

@@ -43,3 +43,19 @@ test('fixo vira botão de ligar; cor escolhida entra no tema; texto escapado', (
   assert.ok(html.includes('Ligar (71) 3241-5566'));
   assert.ok(!html.includes('Quero este site'), 'sem a faixa fora da prévia');
 });
+
+test('fotos prontas para todos os segmentos, sem buscar nada na internet', async () => {
+  const { photosFor, photoQueries, asThumb } = await import('../sites.js');
+  const { NICHES } = await import('../niches.js');
+  const real = globalThis.fetch;
+  globalThis.fetch = () => { throw new Error('a prévia não pode ir à internet'); };
+  try {
+    for (const n of NICHES) {
+      const p = await photosFor({ id: 1, niche: n.id });
+      const faltando = photoQueries(n.id).filter((q) => !p.pools[q].length);
+      assert.deepEqual(faltando, [], `${n.id} sem foto`);
+      const html = asThumb(renderSite(templatesFor(n.id).recommended[0], siteData({ ...row, niche: n.id }, { photos: p }), {}));
+      assert.ok(html.includes('images.pexels.com') && !html.includes('w=1600') && !html.includes('<iframe'), n.id);
+    }
+  } finally { globalThis.fetch = real; }
+});
