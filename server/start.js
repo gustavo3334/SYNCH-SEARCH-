@@ -23,4 +23,10 @@ if (cloudEnabled()) {
   }
 }
 
+// Recuperação de emergência da senha do admin (ver recover-admin.js). Se falhar, o sistema sobe igual.
+try {
+  const { recoverAdmin } = await import('./recover-admin.js');
+  console.log(`[admin] recuperação de senha: ${recoverAdmin()}.`);
+} catch (e) { console.error('[admin] recuperação de senha falhou:', e.message); }
+
 await import('./index.js');
