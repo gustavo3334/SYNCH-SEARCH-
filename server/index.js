@@ -38,6 +38,7 @@ import { startBackups } from './backup.js';
 import { startCloudSync, cloudStatus } from './cloud.js';
 import { listAutoSearches, createAutoSearch, updateAutoSearch, deleteAutoSearch, runAutoSearch, runDueAutoSearches, collectAutoResults } from './autosearch.js';
 import { addAlert } from './alerts.js';
+import { refreshMail } from './mailer.js';
 import { classifyPhone } from './scoring.js';
 import { brandFor, brandBySlug, updateBrand, setLogo, logoOf, setSlug, ensureSlugs, migrateDesign, migrateDesignV3, platformName, showBy, companyName, FONTS, contrast } from './brand.js';
 
@@ -130,6 +131,7 @@ const forgotLimited = (ip) => {
   return list.length > 10;
 };
 app.post('/api/auth/forgot', async (req, res) => {
+  await refreshMail();
   if (!auth.emailCodesOn()) return bad(res, 'A recuperação por e-mail ainda não foi ativada. Peça ao administrador uma senha provisória.', 503);
   if (forgotLimited(ipOf(req))) return bad(res, 'Muitos pedidos. Tente de novo mais tarde.', 429);
   try { await auth.forgotPassword(req.body?.login); res.json({ ok: true, message: 'Se esse login tiver e-mail cadastrado, o código chega em instantes. Olhe também o spam.' }); }
@@ -195,6 +197,7 @@ app.post('/api/auth/profile', (req, res) => {
 // Trocar a senha: com o e-mail ativado e cadastrado, exige o código enviado para o e-mail.
 // Na primeira entrada (senha provisória) vale a senha provisória.
 app.post('/api/auth/password/code', async (req, res) => {
+  await refreshMail();
   if (!auth.emailCodesOn()) return bad(res, 'O envio de código por e-mail ainda não foi ativado no servidor.', 503);
   try { res.json(await auth.sendPasswordCode(req.user.id)); } catch (e) { bad(res, e.message); }
 });
@@ -1079,6 +1082,9 @@ const PORT = Number(process.env.SYNCH_PORT) || Number(process.env.PORT) || 3000;
 startBackups();
 startCloudSync();
 if (!isMemory) setTimeout(warmCities, 5000).unref?.(); // baixa a lista de cidades do IBGE em segundo plano
+// Liga os códigos por e-mail assim que a senha de app for cadastrada no Supabase.
+refreshMail();
+setInterval(refreshMail, 5 * 60_000).unref();
 app.listen(PORT, '0.0.0.0', () => {
   const lan = Object.values(networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal)?.address;
   console.log(`${platformName()} em http://localhost:${PORT}${lan ? `  (rede local: http://${lan}:${PORT})` : ''}`);
